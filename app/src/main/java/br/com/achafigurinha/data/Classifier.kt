@@ -14,11 +14,15 @@ import com.google.mlkit.vision.label.ImageLabeling
 import com.google.mlkit.vision.label.defaults.ImageLabelerOptions
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import java.io.ByteArrayOutputStream
+
+data class Analysis(val classification: Classification, val hash: Long)
 
 /**
  * IA que roda no próprio celular (ML Kit, sem internet):
  * 1) lê o texto escrito na figurinha ("BOM DIA", "KKKK")
  * 2) reconhece o que aparece na imagem (gato, bolo, sorriso...)
+ * 3) calcula uma "impressão digital" da imagem para achar parecidas
  * Chamar fora da thread principal.
  */
 class Classifier(private val context: Context) {
@@ -27,18 +31,37 @@ class Classifier(private val context: Context) {
         ImageLabelerOptions.Builder().setConfidenceThreshold(0.6f).build()
     )
 
-    fun classify(uri: Uri): Classification {
-        val bitmap = loadOnWhite(uri) ?: return Classification("", emptyList(), Categories.OTHER)
+    fun analyze(uri: Uri): Analysis {
+        val bitmap = loadOnWhite(uri, 512)
+            ?: return Analysis(Classification("", emptyList(), Categories.OTHER), 0L)
         val image = InputImage.fromBitmap(bitmap, 0)
         val text = runCatching { Tasks.await(ocr.process(image)).text }.getOrDefault("")
         val labels = runCatching { Tasks.await(labeler.process(image)).map { it.text } }
             .getOrDefault(emptyList())
+        val hash = dHash(bitmap)
         bitmap.recycle()
-        return Rules.classify(text, labels)
+        return Analysis(Rules.classify(text, labels), hash)
+    }
+
+    /** Só a impressão digital (para figurinhas que já foram classificadas antes). */
+    fun hash(uri: Uri): Long? {
+        val bitmap = loadOnWhite(uri, 128) ?: return null
+        val h = dHash(bitmap)
+        bitmap.recycle()
+        return h
+    }
+
+    /** Versão pequena em JPEG, para mandar ao Gemini. */
+    fun jpegForCloud(uri: Uri): ByteArray? {
+        val bitmap = loadOnWhite(uri, 256) ?: return null
+        val out = ByteArrayOutputStream()
+        bitmap.compress(Bitmap.CompressFormat.JPEG, 80, out)
+        bitmap.recycle()
+        return out.toByteArray()
     }
 
     /** Figurinhas têm fundo transparente; pintamos de branco para a leitura funcionar. */
-    private fun loadOnWhite(uri: Uri): Bitmap? = try {
+    private fun loadOnWhite(uri: Uri, maxSide: Int): Bitmap? = try {
         val src: Bitmap? = if (Build.VERSION.SDK_INT >= 28) {
             val source = ImageDecoder.createSource(context.contentResolver, uri)
             ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
@@ -46,7 +69,9 @@ class Classifier(private val context: Context) {
                 val w = info.size.width
                 val h = info.size.height
                 val max = maxOf(w, h)
-                if (max > 512) decoder.setTargetSize(maxOf(1, w * 512 / max), maxOf(1, h * 512 / max))
+                if (max > maxSide) {
+                    decoder.setTargetSize(maxOf(1, w * maxSide / max), maxOf(1, h * maxSide / max))
+                }
             }
         } else {
             context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
@@ -63,5 +88,26 @@ class Classifier(private val context: Context) {
         }
     } catch (e: Exception) {
         null
+    }
+
+    companion object {
+        /** Diferença de brilho entre pixels vizinhos numa miniatura 9x8: 64 bits. */
+        fun dHash(b: Bitmap): Long {
+            val s = Bitmap.createScaledBitmap(b, 9, 8, true)
+            var h = 0L
+            var bit = 0
+            for (y in 0 until 8) {
+                for (x in 0 until 8) {
+                    if (lum(s.getPixel(x, y)) > lum(s.getPixel(x + 1, y))) h = h or (1L shl bit)
+                    bit++
+                }
+            }
+            if (s !== b) s.recycle()
+            return h
+        }
+
+        private fun lum(c: Int) = Color.red(c) * 299 + Color.green(c) * 587 + Color.blue(c) * 114
+
+        fun distance(a: Long, b: Long): Int = java.lang.Long.bitCount(a xor b)
     }
 }

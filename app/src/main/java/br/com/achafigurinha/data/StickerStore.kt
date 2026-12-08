@@ -60,6 +60,10 @@ class StickerStore(context: Context) {
         put("useCount", s.useCount)
         put("lastUsed", s.lastUsed)
         put("hidden", s.hidden)
+        put("hash", s.hash)
+        put("hashed", s.hashed)
+        put("userEdited", s.userEdited)
+        put("cloud", s.cloud)
     }
 
     private fun fromJson(o: JSONObject): Sticker {
@@ -77,6 +81,10 @@ class StickerStore(context: Context) {
             useCount = o.optInt("useCount"),
             lastUsed = o.optLong("lastUsed"),
             hidden = o.optBoolean("hidden"),
+            hash = o.optLong("hash"),
+            hashed = o.optBoolean("hashed"),
+            userEdited = o.optBoolean("userEdited"),
+            cloud = o.optBoolean("cloud"),
         )
     }
 }

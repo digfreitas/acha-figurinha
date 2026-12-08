@@ -20,6 +20,13 @@ data class Sticker(
     val useCount: Int = 0,
     val lastUsed: Long = 0L,
     val hidden: Boolean = false,
+    /** "Impressão digital" da imagem, para achar figurinhas parecidas. */
+    val hash: Long = 0L,
+    val hashed: Boolean = false,
+    /** O usuário corrigiu tema ou tags: a IA não mexe mais nesta. */
+    val userEdited: Boolean = false,
+    /** Já passou pelo Gemini. */
+    val cloud: Boolean = false,
 ) {
     /** Tudo o que a busca olha, já sem acento. */
     val searchBlob: String by lazy { fold("$text ${tags.joinToString(" ")} $category") }
@@ -32,6 +39,7 @@ object Categories {
     const val FAITH = "Amém e fé"
     const val BDAY = "Aniversário"
     const val SOCCER = "Futebol"
+    const val MOCK = "Deboche e ironia"
     const val REACT = "Reações"
     const val PHRASES = "Frases"
     const val ANIMALS = "Animais"
@@ -39,5 +47,5 @@ object Categories {
     const val PEOPLE = "Pessoas e memes"
     const val OTHER = "Outras"
 
-    val ALL = listOf(LAUGH, GREET, LOVE, FAITH, BDAY, SOCCER, REACT, PHRASES, ANIMALS, FOOD, PEOPLE, OTHER)
+    val ALL = listOf(LAUGH, GREET, LOVE, FAITH, BDAY, SOCCER, MOCK, REACT, PHRASES, ANIMALS, FOOD, PEOPLE, OTHER)
 }

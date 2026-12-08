@@ -13,9 +13,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import br.com.achafigurinha.data.Sticker
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -82,7 +86,8 @@ fun SettingsScreen(vm: AppViewModel, onPick: () -> Unit) {
         Card("Classificação", "A IA roda no seu celular, sem internet. Refazer apaga temas e tags, inclusive as suas correções.") {
             OutlinedButton(onClick = { confirmRedo = true }) { Text("Refazer a classificação") }
         }
-        Text("Acha Figurinha · versão de teste 0.1", fontSize = 13.sp, color = C.Muted)
+        GeminiCard(vm, all)
+        Text("Acha Figurinha · versão de teste 0.2", fontSize = 13.sp, color = C.Muted)
     }
 
     if (confirmRedo) {
@@ -98,6 +103,54 @@ fun SettingsScreen(vm: AppViewModel, onPick: () -> Unit) {
             },
             dismissButton = { TextButton(onClick = { confirmRedo = false }) { Text("Cancelar") } },
         )
+    }
+}
+
+@Composable
+private fun GeminiCard(vm: AppViewModel, all: List<Sticker>) {
+    var key by remember { mutableStateOf(vm.geminiKey) }
+    var model by remember { mutableStateOf(vm.geminiModel) }
+    val eligible = all.count { it.processed && !it.hidden && !it.userEdited }
+    val done = all.count { it.cloud && !it.hidden && !it.userEdited }
+
+    Card(
+        "IA do Google (opcional)",
+        "Com uma chave grátis do Google AI Studio, o Gemini olha cada figurinha e entende meme, deboche e emoção. " +
+            "As figurinhas são enviadas ao Google. Sem chave, tudo continua só no celular.",
+    ) {
+        OutlinedTextField(
+            value = key,
+            onValueChange = { key = it },
+            label = { Text("Chave da API") },
+            singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = model,
+            onValueChange = { model = it },
+            label = { Text("Modelo") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedButton(onClick = { vm.saveGemini(key, model) }) { Text("Salvar") }
+
+        if (vm.geminiKey.isNotBlank()) {
+            Text(
+                "${done.br()} de ${eligible.br()} já melhoradas pelo Gemini",
+                fontSize = 14.sp, fontWeight = FontWeight.Bold, color = C.Ink,
+            )
+            if (vm.geminiRunning) {
+                OutlinedButton(onClick = { vm.stopGemini() }) { Text("Pausar") }
+            } else {
+                Button(onClick = { vm.startGemini() }) { Text("Melhorar com o Gemini") }
+            }
+            Text(
+                "No plano grátis o Google limita quantas dá pra fazer por dia. Com muitas figurinhas, pode levar alguns dias; o app continua de onde parou. Deixe o app aberto enquanto roda.",
+                fontSize = 12.sp, lineHeight = 17.sp, color = C.Muted,
+            )
+        }
+        vm.geminiStatus?.let { Text(it, fontSize = 13.sp, color = C.AccentDark) }
     }
 }
 

@@ -9,7 +9,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import br.com.achafigurinha.data.Analysis
+import br.com.achafigurinha.data.Categories
 import br.com.achafigurinha.data.Classifier
+import br.com.achafigurinha.data.Gemini
 import br.com.achafigurinha.data.Importer
 import br.com.achafigurinha.data.Share
 import br.com.achafigurinha.data.Sticker
@@ -17,19 +20,38 @@ import br.com.achafigurinha.data.StickerStore
 import br.com.achafigurinha.data.fold
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
 
 const val CHIP_ALL = "Todas"
 const val CHIP_FAV = "Favoritas"
+
+/** "Achei N parecidas, aplicar nelas também?" */
+class BulkSuggestion(
+    val title: String,
+    val ids: List<String>,
+    val previews: List<String>,
+    val apply: (Sticker) -> Sticker,
+)
+
+private val WORDS = Regex("[^\\p{L}\\p{N}]+")
+private val STOP = setOf("que", "com", "uma", "pra", "para", "por", "dos", "das", "nos", "nas", "the", "and")
+private const val SIMILAR_MAX_DISTANCE = 10
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("acha", Context.MODE_PRIVATE)
     private val store = StickerStore(app)
     private val classifier by lazy { Classifier(app) }
     private var processJob: Job? = null
+    private var geminiJob: Job? = null
+
+    /** Regras que o app aprendeu com as correções: texto da figurinha -> tema. */
+    private val learned = ConcurrentHashMap<String, String>()
 
     val stickers: StateFlow<List<Sticker>> = store.stickers
 
@@ -44,14 +66,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var chip by mutableStateOf(CHIP_ALL)
     var editMode by mutableStateOf(false)
     var message by mutableStateOf<String?>(null)
+    var bulk by mutableStateOf<BulkSuggestion?>(null)
+
+    var geminiKey by mutableStateOf(prefs.getString("gemini_key", "") ?: "")
+        private set
+    var geminiModel by mutableStateOf(prefs.getString("gemini_model", Gemini.DEFAULT_MODEL) ?: Gemini.DEFAULT_MODEL)
+        private set
+    var geminiRunning by mutableStateOf(false)
+        private set
+    var geminiStatus by mutableStateOf<String?>(null)
+        private set
 
     init {
+        loadLearned()
         viewModelScope.launch {
             store.load()
             loaded = true
             if (treeUri != null) rescan()
         }
     }
+
+    // ---------- Pasta e importação ----------
 
     /** Só vale se o Android ainda guarda a permissão da pasta. */
     private fun savedTree(): Uri? {
@@ -97,43 +132,104 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---------- IA local ----------
+
     private fun startProcessing() {
         if (processJob?.isActive == true) return
         processJob = viewModelScope.launch(Dispatchers.Default) {
+            // 1) Classifica as novas, aplicando em lotes para não travar a tela.
             val pending = store.stickers.value.filter { !it.processed }.map { it.id to it.uri }
-            var n = 0
+            val buffer = HashMap<String, Analysis?>()
+            var sinceSave = 0
             for ((id, uri) in pending) {
                 if (!isActive) break
-                val result = runCatching { classifier.classify(Uri.parse(uri)) }.getOrNull()
-                store.updateOne(id) {
-                    if (it.processed) it
-                    else if (result == null) it.copy(processed = true)
-                    else it.copy(processed = true, text = result.text, tags = result.tags, category = result.category)
+                buffer[id] = runCatching { classifier.analyze(Uri.parse(uri)) }.getOrNull()
+                if (buffer.size >= 12) {
+                    sinceSave += buffer.size
+                    flushAnalyses(buffer)
+                    if (sinceSave >= 120) {
+                        store.save()
+                        sinceSave = 0
+                    }
                 }
-                n++
-                if (n % 25 == 0) store.save()
             }
+            flushAnalyses(buffer)
+            store.save()
+
+            // 2) Figurinhas classificadas pela versão antiga ainda não têm impressão digital.
+            val unhashed = store.stickers.value.filter { it.processed && !it.hashed }.map { it.id to it.uri }
+            val hashes = HashMap<String, Long?>()
+            for ((id, uri) in unhashed) {
+                if (!isActive) break
+                hashes[id] = runCatching { classifier.hash(Uri.parse(uri)) }.getOrNull()
+                if (hashes.size >= 100) flushHashes(hashes)
+            }
+            flushHashes(hashes)
             store.save()
         }
     }
 
-    fun filter(list: List<Sticker>): List<Sticker> {
-        val tokens = fold(query).split(' ').filter { it.isNotBlank() }
-        var r = list
-        if (tokens.isNotEmpty()) r = r.filter { s -> tokens.all { s.searchBlob.contains(it) } }
-        r = when (chip) {
-            CHIP_ALL -> r
-            CHIP_FAV -> r.filter { it.favorite }
-            else -> r.filter { it.category == chip }
+    private fun flushAnalyses(buffer: MutableMap<String, Analysis?>) {
+        if (buffer.isEmpty()) return
+        val batch = HashMap(buffer)
+        buffer.clear()
+        store.update { list ->
+            list.map { s ->
+                if (s.processed || !batch.containsKey(s.id)) return@map s
+                val a = batch[s.id] ?: return@map s.copy(processed = true)
+                val c = a.classification
+                val category = learned[fold(c.text).trim()] ?: c.category
+                s.copy(
+                    processed = true, text = c.text, tags = c.tags, category = category,
+                    hash = a.hash, hashed = true,
+                )
+            }
         }
-        return r.sortedWith(
-            compareByDescending<Sticker> { it.lastUsed }
-                .thenByDescending { it.favorite }
-                .thenByDescending { it.modified }
-        )
     }
 
+    private fun flushHashes(buffer: MutableMap<String, Long?>) {
+        if (buffer.isEmpty()) return
+        val batch = HashMap(buffer)
+        buffer.clear()
+        store.update { list ->
+            list.map { s ->
+                if (s.hashed || !batch.containsKey(s.id)) s
+                else s.copy(hash = batch[s.id] ?: 0L, hashed = batch[s.id] != null)
+            }
+        }
+    }
+
+    // ---------- Busca ----------
+
+    private fun tokens(q: String) = fold(q).split(WORDS).filter { it.isNotBlank() }
+
+    /**
+     * Mostra primeiro as que batem com todas as palavras; depois as que batem com parte delas.
+     * Assim dá para achar e, ao enviar, o app aprende a palavra que faltava.
+     */
+    fun filter(list: List<Sticker>): List<Sticker> {
+        val r = when (chip) {
+            CHIP_ALL -> list
+            CHIP_FAV -> list.filter { it.favorite }
+            else -> list.filter { it.category == chip }
+        }
+        val recent = compareByDescending<Sticker> { it.lastUsed }
+            .thenByDescending { it.favorite }
+            .thenByDescending { it.modified }
+        val t = tokens(query)
+        if (t.isEmpty()) return r.sortedWith(recent)
+        val scored = r.mapNotNull { s ->
+            val n = t.count { s.searchBlob.contains(it) }
+            if (n == 0) null else s to n
+        }
+        return scored.sortedWith(compareByDescending<Pair<Sticker, Int>> { it.second }.thenBy(recent) { it.first })
+            .map { it.first }
+    }
+
+    // ---------- Enviar ----------
+
     fun send(context: Context, s: Sticker) {
+        val learnedWords = tokens(query).filter { it.length >= 3 && it !in STOP && !s.searchBlob.contains(it) }
         viewModelScope.launch {
             val uri = withContext(Dispatchers.IO) { Share.prepare(context, Uri.parse(s.uri)) }
             if (uri == null) {
@@ -146,26 +242,79 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 message = "Não encontrei o WhatsApp neste celular."
                 return@launch
             }
-            store.updateOne(s.id) { it.copy(useCount = it.useCount + 1, lastUsed = System.currentTimeMillis()) }
+            // Aprendizado silencioso: a palavra buscada vira tag da figurinha enviada.
+            store.updateOne(s.id) {
+                it.copy(
+                    useCount = it.useCount + 1,
+                    lastUsed = System.currentTimeMillis(),
+                    tags = (it.tags + learnedWords).distinct(),
+                )
+            }
             store.save()
         }
     }
+
+    // ---------- Correções e aprendizado ----------
+
+    private fun find(id: String) = store.stickers.value.firstOrNull { it.id == id }
 
     private fun edit(id: String, change: (Sticker) -> Sticker) {
         store.updateOne(id, change)
         viewModelScope.launch { store.save() }
     }
 
-    fun toggleFavorite(id: String) = edit(id) { it.copy(favorite = !it.favorite) }
-    fun hide(id: String) = edit(id) { it.copy(hidden = true) }
-    fun setCategory(id: String, category: String) = edit(id) { it.copy(category = category) }
-    fun removeTag(id: String, tag: String) = edit(id) { it.copy(tags = it.tags - tag) }
+    /** Parecidas pela imagem (impressão digital) ou pelo mesmo texto escrito. */
+    private fun similarTo(s: Sticker): List<Sticker> {
+        val text = fold(s.text).trim()
+        val useText = text.count { it.isLetter() } >= 4
+        return store.stickers.value.filter { o ->
+            o.id != s.id && !o.hidden && (
+                (s.hashed && o.hashed && Classifier.distance(s.hash, o.hash) <= SIMILAR_MAX_DISTANCE) ||
+                    (useText && fold(o.text).trim() == text)
+                )
+        }
+    }
+
+    private fun suggest(title: String, candidates: List<Sticker>, apply: (Sticker) -> Sticker) {
+        if (candidates.isEmpty()) return
+        bulk = BulkSuggestion(title, candidates.map { it.id }, candidates.take(8).map { it.uri }, apply)
+    }
+
+    fun setCategory(id: String, category: String) {
+        val s = find(id) ?: return
+        edit(id) { it.copy(category = category, userEdited = true) }
+        val text = fold(s.text).trim()
+        if (text.count { it.isLetter() } >= 4) {
+            learned[text] = category
+            saveLearned()
+        }
+        suggest("Mudar para \"$category\"", similarTo(s).filter { it.category != category }) {
+            it.copy(category = category, userEdited = true)
+        }
+    }
 
     fun addTag(id: String, raw: String) {
         val tag = fold(raw.trim())
         if (tag.isEmpty()) return
-        edit(id) { if (tag in it.tags) it else it.copy(tags = it.tags + tag) }
+        val s = find(id) ?: return
+        edit(id) { if (tag in it.tags) it else it.copy(tags = it.tags + tag, userEdited = true) }
+        suggest("Adicionar a tag \"$tag\"", similarTo(s).filter { tag !in it.tags }) {
+            if (tag in it.tags) it else it.copy(tags = it.tags + tag, userEdited = true)
+        }
     }
+
+    fun removeTag(id: String, tag: String) = edit(id) { it.copy(tags = it.tags - tag, userEdited = true) }
+
+    fun applyBulk() {
+        val b = bulk ?: return
+        val ids = b.ids.toHashSet()
+        store.update { list -> list.map { if (it.id in ids) b.apply(it) else it } }
+        bulk = null
+        viewModelScope.launch { store.save() }
+    }
+
+    fun toggleFavorite(id: String) = edit(id) { it.copy(favorite = !it.favorite) }
+    fun hide(id: String) = edit(id) { it.copy(hidden = true) }
 
     fun unhideAll() {
         store.update { list -> list.map { if (it.hidden) it.copy(hidden = false) else it } }
@@ -175,13 +324,142 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Apaga o que a IA fez (inclusive correções) e classifica tudo de novo. */
     fun reprocessAll() {
         processJob?.cancel()
+        geminiJob?.cancel()
+        learned.clear()
+        saveLearned()
         store.update { list ->
-            list.map { it.copy(processed = false, text = "", tags = emptyList(), category = br.com.achafigurinha.data.Categories.OTHER) }
+            list.map {
+                it.copy(
+                    processed = false, text = "", tags = emptyList(), category = Categories.OTHER,
+                    userEdited = false, cloud = false,
+                )
+            }
         }
         viewModelScope.launch {
             processJob?.join()
             store.save()
             startProcessing()
+        }
+    }
+
+    private fun loadLearned() {
+        val json = prefs.getString("learned", null) ?: return
+        runCatching {
+            val o = JSONObject(json)
+            o.keys().forEach { k -> learned[k] = o.getString(k) }
+        }
+    }
+
+    private fun saveLearned() {
+        val o = JSONObject()
+        learned.forEach { (k, v) -> o.put(k, v) }
+        prefs.edit().putString("learned", o.toString()).apply()
+    }
+
+    // ---------- Gemini (opcional) ----------
+
+    fun saveGemini(key: String, model: String) {
+        geminiKey = key.trim()
+        geminiModel = model.trim().ifEmpty { Gemini.DEFAULT_MODEL }
+        prefs.edit().putString("gemini_key", geminiKey).putString("gemini_model", geminiModel).apply()
+        geminiStatus = if (geminiKey.isEmpty()) "Chave apagada. Tudo volta a rodar só no celular." else "Chave salva."
+    }
+
+    fun stopGemini() {
+        geminiJob?.cancel()
+        geminiStatus = "Pausado. Toque em Melhorar para continuar."
+    }
+
+    /** Ordem: primeiro as que a IA local entendeu menos. */
+    private fun cloudPriority(category: String) = when (category) {
+        Categories.OTHER -> 0
+        Categories.PEOPLE -> 1
+        Categories.PHRASES -> 2
+        Categories.REACT -> 3
+        else -> 4
+    }
+
+    fun startGemini() {
+        if (geminiKey.isBlank() || geminiJob?.isActive == true) return
+        val key = geminiKey
+        val model = geminiModel
+        geminiJob = viewModelScope.launch(Dispatchers.IO) {
+            geminiRunning = true
+            geminiStatus = "Analisando com o Gemini…"
+            var waits = 0
+            var errors = 0
+            try {
+                while (isActive) {
+                    val batch = store.stickers.value
+                        .filter { it.processed && !it.cloud && !it.hidden && !it.userEdited }
+                        .sortedBy { cloudPriority(it.category) }
+                        .take(8)
+                    if (batch.isEmpty()) {
+                        geminiStatus = "Pronto! Todas foram analisadas pelo Gemini."
+                        break
+                    }
+                    val images = batch.map { it to classifier.jpegForCloud(Uri.parse(it.uri)) }
+                    val unreadable = images.filter { it.second == null }.map { it.first.id }.toHashSet()
+                    val valid = images.filter { it.second != null }
+                    if (valid.isEmpty()) {
+                        store.update { list -> list.map { if (it.id in unreadable) it.copy(cloud = true) else it } }
+                        continue
+                    }
+                    when (val r = Gemini.classify(key, model, valid.map { it.second!! })) {
+                        is Gemini.Result.Ok -> {
+                            waits = 0
+                            errors = 0
+                            val byId = HashMap<String, Gemini.Item?>()
+                            valid.forEachIndexed { i, (s, _) -> byId[s.id] = r.items.getOrNull(i) }
+                            store.update { list ->
+                                list.map { s ->
+                                    when {
+                                        s.id in unreadable -> s.copy(cloud = true)
+                                        !byId.containsKey(s.id) || s.userEdited -> s
+                                        else -> {
+                                            val item = byId[s.id]
+                                            if (item == null) {
+                                                s.copy(cloud = true)
+                                            } else {
+                                                s.copy(
+                                                    cloud = true,
+                                                    category = item.category.ifEmpty { s.category },
+                                                    tags = (item.tags + s.tags).distinct().take(18),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            store.save()
+                            delay(4_500) // fica abaixo do limite por minuto do plano grátis
+                        }
+                        is Gemini.Result.RateLimited -> {
+                            waits++
+                            if (waits > 3) {
+                                geminiStatus = "Limite grátis do Gemini atingido. Tente de novo mais tarde; o limite renova todo dia."
+                                break
+                            }
+                            geminiStatus = "Esperando o limite do Gemini liberar…"
+                            delay(65_000)
+                        }
+                        is Gemini.Result.BadKey -> {
+                            geminiStatus = "A chave não funcionou. Confira se colou a chave inteira."
+                            break
+                        }
+                        is Gemini.Result.Error -> {
+                            errors++
+                            if (errors > 3) {
+                                geminiStatus = r.message
+                                break
+                            }
+                            delay(5_000)
+                        }
+                    }
+                }
+            } finally {
+                geminiRunning = false
+            }
         }
     }
 }

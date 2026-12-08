@@ -8,8 +8,13 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import android.net.Uri
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import coil.compose.AsyncImage
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -73,6 +78,27 @@ fun App(vm: AppViewModel = viewModel()) {
             onDismissRequest = { vm.message = null },
             confirmButton = { TextButton(onClick = { vm.message = null }) { Text("OK") } },
             text = { Text(msg) },
+        )
+    }
+
+    // "Achei N parecidas, aplicar nelas também?"
+    val b = vm.bulk
+    if (b != null) {
+        AlertDialog(
+            onDismissRequest = { vm.bulk = null },
+            title = { Text(if (b.ids.size == 1) "Achei 1 parecida" else "Achei ${b.ids.size} parecidas") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("${b.title} nelas também?")
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        b.previews.take(6).forEach { uri ->
+                            AsyncImage(model = Uri.parse(uri), contentDescription = null, modifier = Modifier.size(40.dp))
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { vm.applyBulk() }) { Text("Aplicar em todas") } },
+            dismissButton = { TextButton(onClick = { vm.bulk = null }) { Text("Só nesta") } },
         )
     }
 }

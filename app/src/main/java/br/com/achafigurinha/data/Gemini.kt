@@ -1,0 +1,99 @@
+package br.com.achafigurinha.data
+
+import android.util.Base64
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+
+/**
+ * Opcional: manda figurinhas (em lotes) para o Gemini, que entende meme, deboche e emoção.
+ * Só roda se o usuário colar a própria chave do Google AI Studio nos Ajustes.
+ */
+object Gemini {
+    const val DEFAULT_MODEL = "gemini-2.5-flash-lite"
+
+    data class Item(val category: String, val tags: List<String>)
+
+    sealed class Result {
+        data class Ok(val items: List<Item?>) : Result()
+        object RateLimited : Result()
+        object BadKey : Result()
+        data class Error(val message: String) : Result()
+    }
+
+    private fun prompt(n: Int) = """
+        Você organiza figurinhas de WhatsApp de um brasileiro. Vou mandar $n figurinhas numeradas.
+        Para cada uma, na mesma ordem, diga o tema e as tags.
+        Temas permitidos (use exatamente um destes textos): ${Categories.ALL.joinToString(", ")}.
+        Tags: de 4 a 8 palavras ou expressões curtas em português, minúsculas e sem acento, pensando em como
+        a pessoa buscaria essa figurinha: emoção ou intenção (ex.: deboche, ironia, indireta, raiva, carinho,
+        vergonha, comemoração), situação de uso, o texto escrito nela e o que ou quem aparece.
+        Responda só com um array JSON de $n objetos no formato {"tema": "...", "tags": ["..."]}.
+    """.trimIndent()
+
+    /** Chamada de rede: rodar fora da thread principal. */
+    fun classify(key: String, model: String, images: List<ByteArray>): Result {
+        val parts = JSONArray().put(JSONObject().put("text", prompt(images.size)))
+        images.forEachIndexed { i, img ->
+            parts.put(JSONObject().put("text", "Figurinha ${i + 1}:"))
+            parts.put(
+                JSONObject().put(
+                    "inline_data",
+                    JSONObject()
+                        .put("mime_type", "image/jpeg")
+                        .put("data", Base64.encodeToString(img, Base64.NO_WRAP)),
+                )
+            )
+        }
+        val body = JSONObject()
+            .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts)))
+            .put(
+                "generationConfig",
+                JSONObject().put("responseMimeType", "application/json").put("temperature", 0.2),
+            )
+
+        val url = URL("https://generativelanguage.googleapis.com/v1beta/models/${model.trim()}:generateContent")
+        val conn = url.openConnection() as HttpURLConnection
+        return try {
+            conn.requestMethod = "POST"
+            conn.doOutput = true
+            conn.connectTimeout = 20_000
+            conn.readTimeout = 90_000
+            conn.setRequestProperty("Content-Type", "application/json")
+            conn.setRequestProperty("x-goog-api-key", key.trim())
+            conn.outputStream.use { it.write(body.toString().toByteArray()) }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.bufferedReader()?.use { it.readText() } ?: ""
+            when {
+                code == 429 -> Result.RateLimited
+                code == 401 || code == 403 || (code == 400 && text.contains("API_KEY")) -> Result.BadKey
+                code == 404 -> Result.Error("Modelo \"${model.trim()}\" não encontrado. Confira o nome do modelo.")
+                code !in 200..299 -> Result.Error("O Gemini respondeu com erro $code.")
+                else -> Result.Ok(parse(text, images.size))
+            }
+        } catch (e: Exception) {
+            Result.Error("Sem conexão com o Gemini.")
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun parse(response: String, n: Int): List<Item?> {
+        val partsArr = JSONObject(response)
+            .optJSONArray("candidates")?.optJSONObject(0)
+            ?.optJSONObject("content")?.optJSONArray("parts") ?: return List(n) { null }
+        val sb = StringBuilder()
+        for (i in 0 until partsArr.length()) sb.append(partsArr.optJSONObject(i)?.optString("text") ?: "")
+        val raw = sb.toString().trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+        val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return List(n) { null }
+        return List(n) { i ->
+            val o = arr.optJSONObject(i) ?: return@List null
+            val cat = o.optString("tema").trim()
+            val tagsArr = o.optJSONArray("tags") ?: JSONArray()
+            val tags = (0 until tagsArr.length()).map { fold(tagsArr.optString(it).trim()) }.filter { it.isNotEmpty() }
+            Item(if (cat in Categories.ALL) cat else "", tags)
+        }
+    }
+}

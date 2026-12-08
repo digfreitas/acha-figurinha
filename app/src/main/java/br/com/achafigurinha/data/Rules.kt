@@ -15,6 +15,7 @@ object Rules {
         Categories.BDAY to Regex("""parabens|aniversario|\bniver"""),
         Categories.LOVE to Regex("""te amo|\bamor|saudade|beij|\bbjs?\b|coracao|\blind[ao]\b|\bfof[ao]|\bcrush"""),
         Categories.SOCCER to Regex("""\bgo+l+\b|futebol|flamengo|mengao|corinthians|palmeiras|vasco|sao paulo|gremio|cruzeiro|atletico|botafogo|fluminense|\bsantos\b|sampaio"""),
+        Categories.MOCK to Regex("""deboch|ironi|\baham\b|\bsei sei\b|\bta bom ne\b"""),
         Categories.REACT to Regex("""\baf+s?\b|\boxe\b|\boxi\b|\beita\b|\bvish|\bue+\b|\bserio\b|\bnossa\b|\bok\b|\bsim\b|\bnao\b|obrigad|valeu|\btmj\b|\boi+\b|tchau|triste|chorand|raiva|medo|socorro|\bpare\b|\bpronto\b|\bblz\b|vergonha|cansad|preguica"""),
     )
 
@@ -59,6 +60,7 @@ object Rules {
         Categories.BDAY to listOf("aniversario", "parabens"),
         Categories.SOCCER to listOf("futebol"),
         Categories.REACT to listOf("reacao"),
+        Categories.MOCK to listOf("deboche", "ironia"),
         Categories.ANIMALS to listOf("bicho", "animal"),
         Categories.FOOD to listOf("comida"),
         Categories.PEOPLE to listOf("meme"),
