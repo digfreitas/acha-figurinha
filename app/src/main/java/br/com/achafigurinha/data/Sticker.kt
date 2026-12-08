@@ -1,0 +1,43 @@
+package br.com.achafigurinha.data
+
+import java.text.Normalizer
+
+private val MARKS = Regex("\\p{Mn}+")
+
+/** Minúsculas e sem acento: "Parabéns" -> "parabens". Usado na busca e nas regras. */
+fun fold(s: String): String =
+    Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).replace(MARKS, "")
+
+data class Sticker(
+    val id: String,
+    val uri: String,
+    val modified: Long,
+    val processed: Boolean = false,
+    val text: String = "",
+    val tags: List<String> = emptyList(),
+    val category: String = Categories.OTHER,
+    val favorite: Boolean = false,
+    val useCount: Int = 0,
+    val lastUsed: Long = 0L,
+    val hidden: Boolean = false,
+) {
+    /** Tudo o que a busca olha, já sem acento. */
+    val searchBlob: String by lazy { fold("$text ${tags.joinToString(" ")} $category") }
+}
+
+object Categories {
+    const val LAUGH = "Risada"
+    const val GREET = "Bom dia e boa noite"
+    const val LOVE = "Amor"
+    const val FAITH = "Amém e fé"
+    const val BDAY = "Aniversário"
+    const val SOCCER = "Futebol"
+    const val REACT = "Reações"
+    const val PHRASES = "Frases"
+    const val ANIMALS = "Animais"
+    const val FOOD = "Comida"
+    const val PEOPLE = "Pessoas e memes"
+    const val OTHER = "Outras"
+
+    val ALL = listOf(LAUGH, GREET, LOVE, FAITH, BDAY, SOCCER, REACT, PHRASES, ANIMALS, FOOD, PEOPLE, OTHER)
+}
