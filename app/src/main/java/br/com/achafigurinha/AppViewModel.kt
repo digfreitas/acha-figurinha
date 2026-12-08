@@ -11,6 +11,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import br.com.achafigurinha.data.Analysis
 import br.com.achafigurinha.data.Categories
+import br.com.achafigurinha.data.Classification
 import br.com.achafigurinha.data.Classifier
 import br.com.achafigurinha.data.Gemini
 import br.com.achafigurinha.data.Importer
@@ -20,6 +21,7 @@ import br.com.achafigurinha.data.StickerStore
 import br.com.achafigurinha.data.fold
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
@@ -67,6 +69,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var editMode by mutableStateOf(false)
     var message by mutableStateOf<String?>(null)
     var bulk by mutableStateOf<BulkSuggestion?>(null)
+    /** Velocidade atual da classificação (figurinhas por minuto), 0 quando parada. */
+    var ratePerMinute by mutableStateOf(0)
+        private set
 
     var geminiKey by mutableStateOf(prefs.getString("gemini_key", "") ?: "")
         private set
@@ -137,24 +142,48 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun startProcessing() {
         if (processJob?.isActive == true) return
         processJob = viewModelScope.launch(Dispatchers.Default) {
-            // 1) Classifica as novas, aplicando em lotes para não travar a tela.
-            val pending = store.stickers.value.filter { !it.processed }.map { it.id to it.uri }
-            val buffer = HashMap<String, Analysis?>()
-            var sinceSave = 0
-            for ((id, uri) in pending) {
-                if (!isActive) break
-                buffer[id] = runCatching { classifier.analyze(Uri.parse(uri)) }.getOrNull()
-                if (buffer.size >= 12) {
-                    sinceSave += buffer.size
-                    flushAnalyses(buffer)
-                    if (sinceSave >= 120) {
-                        store.save()
-                        sinceSave = 0
+            // 1) Classifica as novas: mais recentes primeiro, vários núcleos ao mesmo tempo,
+            //    e figurinhas repetidas reaproveitam a análise da primeira.
+            val pending = store.stickers.value.filter { !it.processed }
+                .sortedByDescending { it.modified }
+                .map { it.id to it.uri }
+            if (pending.isNotEmpty()) {
+                val queue = Channel<Pair<String, String>>(Channel.UNLIMITED)
+                pending.forEach { queue.trySend(it) }
+                queue.close()
+
+                val known = ConcurrentHashMap<Long, Classification>()
+                store.stickers.value.forEach { s ->
+                    if (s.processed && s.hashed) known[s.hash] = Classification(s.text, s.tags, s.category)
+                }
+                val results = ConcurrentHashMap<String, Analysis>()
+                val failed = ConcurrentHashMap<String, Boolean>()
+                val workers = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
+                val pool = List(workers) { Classifier(getApplication()) }
+                val startedAt = System.currentTimeMillis()
+                var doneHere = 0
+
+                val jobs = pool.map { clf ->
+                    launch {
+                        for ((id, uri) in queue) {
+                            val a = runCatching { clf.analyze(Uri.parse(uri), known) }.getOrNull()
+                            if (a == null) failed[id] = true else results[id] = a
+                        }
                     }
                 }
+                var flushes = 0
+                while (jobs.any { it.isActive }) {
+                    delay(1_500)
+                    doneHere += flushAnalyses(results, failed)
+                    val minutes = (System.currentTimeMillis() - startedAt) / 60_000.0
+                    if (minutes > 0.1) ratePerMinute = (doneHere / minutes).toInt()
+                    if (++flushes % 10 == 0) store.save()
+                }
+                flushAnalyses(results, failed)
+                pool.forEach { it.close() }
+                ratePerMinute = 0
+                store.save()
             }
-            flushAnalyses(buffer)
-            store.save()
 
             // 2) Figurinhas classificadas pela versão antiga ainda não têm impressão digital.
             val unhashed = store.stickers.value.filter { it.processed && !it.hashed }.map { it.id to it.uri }
@@ -169,14 +198,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun flushAnalyses(buffer: MutableMap<String, Analysis?>) {
-        if (buffer.isEmpty()) return
-        val batch = HashMap(buffer)
-        buffer.clear()
+    /** Aplica na lista o que os núcleos já terminaram. Devolve quantas entraram. */
+    private fun flushAnalyses(results: MutableMap<String, Analysis>, failed: MutableMap<String, Boolean>): Int {
+        if (results.isEmpty() && failed.isEmpty()) return 0
+        val batch = HashMap(results)
+        batch.keys.forEach { results.remove(it) }
+        val bad = HashSet(failed.keys)
+        bad.forEach { failed.remove(it) }
         store.update { list ->
             list.map { s ->
-                if (s.processed || !batch.containsKey(s.id)) return@map s
-                val a = batch[s.id] ?: return@map s.copy(processed = true)
+                if (s.processed) return@map s
+                if (s.id in bad) return@map s.copy(processed = true)
+                val a = batch[s.id] ?: return@map s
                 val c = a.classification
                 val category = learned[fold(c.text).trim()] ?: c.category
                 s.copy(
@@ -185,6 +218,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
         }
+        return batch.size + bad.size
     }
 
     private fun flushHashes(buffer: MutableMap<String, Long?>) {

@@ -152,7 +152,10 @@ fun HomeScreen(vm: AppViewModel, onShowProgress: () -> Unit) {
                     trackColor = Color.White,
                 )
                 Spacer(Modifier.width(10.dp))
-                Text("Organizando ${done.br()} de ${all.size.br()}…", fontSize = 13.sp,
+                val rate = vm.ratePerMinute
+                Text(
+                    "Organizando ${done.br()} de ${all.size.br()}" + if (rate > 0) " · ${rate.br()}/min" else "…",
+                    fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold, color = C.AccentDark, modifier = Modifier.weight(1f))
                 Text("Ver", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = C.Accent,
                     modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { onShowProgress() }.padding(8.dp))

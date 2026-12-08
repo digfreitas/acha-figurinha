@@ -88,7 +88,16 @@ fun ImportingScreen(vm: AppViewModel, onContinue: () -> Unit, onPick: () -> Unit
                         modifier = Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)),
                         trackColor = C.AccentSoft,
                     )
-                    Text("Lendo e classificando no seu celular", fontSize = 14.sp, color = C.Muted)
+                    val rate = vm.ratePerMinute
+                    Text(
+                        if (rate > 0 && done < total) {
+                            val left = ((total - done) + rate - 1) / rate
+                            "Cerca de ${rate.br()} por minuto · faltam uns ${left.br()} min"
+                        } else {
+                            "Lendo e classificando no seu celular"
+                        },
+                        fontSize = 14.sp, color = C.Muted,
+                    )
                 }
             }
 

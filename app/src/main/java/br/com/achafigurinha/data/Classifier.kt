@@ -31,16 +31,31 @@ class Classifier(private val context: Context) {
         ImageLabelerOptions.Builder().setConfidenceThreshold(0.6f).build()
     )
 
-    fun analyze(uri: Uri): Analysis {
-        val bitmap = loadOnWhite(uri, 512)
+    /**
+     * [known]: impressões digitais já analisadas. Se a figurinha é repetida (mesma imagem),
+     * reaproveita o resultado e pula a parte cara (ler texto e reconhecer imagem).
+     */
+    fun analyze(uri: Uri, known: MutableMap<Long, Classification>): Analysis {
+        val bitmap = loadOnWhite(uri, 400)
             ?: return Analysis(Classification("", emptyList(), Categories.OTHER), 0L)
+        val fingerprint = dHash(bitmap)
+        known[fingerprint]?.let {
+            bitmap.recycle()
+            return Analysis(it, fingerprint)
+        }
         val image = InputImage.fromBitmap(bitmap, 0)
         val text = runCatching { Tasks.await(ocr.process(image)).text }.getOrDefault("")
         val labels = runCatching { Tasks.await(labeler.process(image)).map { it.text } }
             .getOrDefault(emptyList())
-        val hash = dHash(bitmap)
         bitmap.recycle()
-        return Analysis(Rules.classify(text, labels), hash)
+        val result = Rules.classify(text, labels)
+        known[fingerprint] = result
+        return Analysis(result, fingerprint)
+    }
+
+    fun close() {
+        ocr.close()
+        labeler.close()
     }
 
     /** Só a impressão digital (para figurinhas que já foram classificadas antes). */

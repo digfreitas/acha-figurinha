@@ -12,8 +12,8 @@ android {
         applicationId = "br.com.achafigurinha"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2"
+        versionCode = 3
+        versionName = "0.3"
     }
 
     // Chave fixa de teste: permite instalar versões novas por cima, sem desinstalar.
