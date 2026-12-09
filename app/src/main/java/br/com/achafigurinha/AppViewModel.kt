@@ -672,7 +672,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     val batch = store.stickers.value
                         .filter { it.processed && !it.cloud && !it.hidden && !it.userEdited }
                         .sortedBy { cloudPriority(it.category) }
-                        .take(8)
+                        .take(6)
                     if (batch.isEmpty()) {
                         geminiStatus = "Pronto! Todas foram analisadas pelo Gemini."
                         break
@@ -688,6 +688,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         is Gemini.Result.Ok -> {
                             waits = 0
                             errors = 0
+                            geminiStatus = "Analisando com o Gemini…"
                             val byId = HashMap<String, Gemini.Item?>()
                             valid.forEachIndexed { i, (s, _) -> byId[s.id] = r.items.getOrNull(i) }
                             store.update { list ->
@@ -728,11 +729,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         }
                         is Gemini.Result.Error -> {
                             errors++
-                            if (errors > 3) {
+                            if (errors > 5) {
                                 geminiStatus = r.message
                                 break
                             }
-                            delay(5_000)
+                            geminiStatus = "Tentando de novo (${errors}/5): ${r.message}"
+                            delay(10_000L * errors)
                         }
                     }
                 }

@@ -58,8 +58,8 @@ object Gemini {
         return try {
             conn.requestMethod = "POST"
             conn.doOutput = true
-            conn.connectTimeout = 20_000
-            conn.readTimeout = 90_000
+            conn.connectTimeout = 30_000
+            conn.readTimeout = 180_000 // modelos novos "pensam" antes de responder
             conn.setRequestProperty("Content-Type", "application/json")
             conn.setRequestProperty("x-goog-api-key", key.trim())
             conn.outputStream.use { it.write(body.toString().toByteArray()) }
@@ -70,11 +70,22 @@ object Gemini {
                 code == 429 -> Result.RateLimited
                 code == 401 || code == 403 || (code == 400 && text.contains("API_KEY")) -> Result.BadKey
                 code == 404 -> Result.Error("Modelo \"${model.trim()}\" não encontrado. Confira o nome do modelo.")
-                code !in 200..299 -> Result.Error("O Gemini respondeu com erro $code.")
-                else -> Result.Ok(parse(text, images.size))
+                code !in 200..299 -> Result.Error("O Gemini respondeu com erro $code: ${googleMessage(text)}")
+                else -> {
+                    val items = parse(text, images.size)
+                    if (items.all { it == null }) {
+                        Result.Error("O Gemini respondeu num formato inesperado: ${text.take(160)}")
+                    } else {
+                        Result.Ok(items)
+                    }
+                }
             }
+        } catch (e: java.net.SocketTimeoutException) {
+            Result.Error("O Gemini demorou demais para responder.")
+        } catch (e: java.net.UnknownHostException) {
+            Result.Error("Sem internet no momento.")
         } catch (e: Exception) {
-            Result.Error("Sem conexão com o Gemini.")
+            Result.Error("Erro ao falar com o Gemini: ${e.javaClass.simpleName} ${e.message?.take(120) ?: ""}")
         } finally {
             conn.disconnect()
         }
@@ -126,6 +137,9 @@ object Gemini {
         }
     }
 
+    private fun googleMessage(body: String): String =
+        runCatching { JSONObject(body).getJSONObject("error").getString("message") }.getOrDefault(body).take(160)
+
     private fun parse(response: String, n: Int): List<Item?> {
         val partsArr = JSONObject(response)
             .optJSONArray("candidates")?.optJSONObject(0)
@@ -133,10 +147,16 @@ object Gemini {
         val sb = StringBuilder()
         for (i in 0 until partsArr.length()) sb.append(partsArr.optJSONObject(i)?.optString("text") ?: "")
         val raw = sb.toString().trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
-        val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return List(n) { null }
+        // Às vezes vem um array; às vezes um objeto com o array dentro.
+        val arr = runCatching { JSONArray(raw) }.getOrNull()
+            ?: runCatching {
+                val o = JSONObject(raw)
+                o.keys().asSequence().mapNotNull { o.optJSONArray(it) }.firstOrNull()
+            }.getOrNull()
+            ?: return List(n) { null }
         return List(n) { i ->
             val o = arr.optJSONObject(i) ?: return@List null
-            val cat = o.optString("tema").trim()
+            val cat = o.optString("tema").ifEmpty { o.optString("categoria") }.trim()
             val tagsArr = o.optJSONArray("tags") ?: JSONArray()
             val tags = (0 until tagsArr.length()).map { fold(tagsArr.optString(it).trim()) }.filter { it.isNotEmpty() }
             Item(if (cat in Categories.ALL) cat else "", tags)
