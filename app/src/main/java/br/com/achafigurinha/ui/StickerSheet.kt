@@ -152,13 +152,16 @@ fun StickerSheet(s: Sticker, vm: AppViewModel, onDismiss: () -> Unit) {
             }
 
             Button(
-                onClick = { vm.send(context, s) },
+                onClick = {
+                    onDismiss()
+                    vm.sendAsSticker(s)
+                },
                 modifier = Modifier.fillMaxWidth().padding(top = 24.dp).height(56.dp),
                 shape = RoundedCornerShape(18.dp),
             ) {
                 Icon(Icons.AutoMirrored.Filled.Send, null, Modifier.size(20.dp))
                 Spacer(Modifier.width(10.dp))
-                Text("Enviar no WhatsApp", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Text("Enviar como figurinha", fontSize = 17.sp, fontWeight = FontWeight.Bold)
             }
             Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedButton(
@@ -182,6 +185,10 @@ fun StickerSheet(s: Sticker, vm: AppViewModel, onDismiss: () -> Unit) {
                     shape = RoundedCornerShape(16.dp),
                 ) { Text("Ocultar", fontWeight = FontWeight.Bold, color = C.Ink) }
             }
+            TextButton(
+                onClick = { vm.sendAsPhoto(context, s) },
+                modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 4.dp),
+            ) { Text("Enviar como foto", fontWeight = FontWeight.Bold) }
         }
     }
 

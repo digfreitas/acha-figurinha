@@ -40,30 +40,6 @@ import br.com.achafigurinha.AppViewModel
 import br.com.achafigurinha.R
 
 @Composable
-fun PacksScreen() {
-    Column(
-        Modifier.fillMaxSize().background(C.Ground).padding(32.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Box(
-            Modifier.size(72.dp).clip(RoundedCornerShape(22.dp)).background(C.AccentSoft),
-            contentAlignment = Alignment.Center,
-        ) { Icon(painterResource(R.drawable.ic_layers), null, tint = C.Accent, modifier = Modifier.size(36.dp)) }
-        Text(
-            "Pacotes chegam na próxima versão",
-            fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = C.Ink, textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 20.dp),
-        )
-        Text(
-            "Cada tema vai virar um pacote para adicionar no WhatsApp, com até 30 figurinhas.",
-            fontSize = 15.sp, lineHeight = 22.sp, color = C.Muted, textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 8.dp),
-        )
-    }
-}
-
-@Composable
 fun SettingsScreen(vm: AppViewModel, onPick: () -> Unit) {
     val all by vm.stickers.collectAsStateWithLifecycle()
     val hidden = all.count { it.hidden }
@@ -87,7 +63,7 @@ fun SettingsScreen(vm: AppViewModel, onPick: () -> Unit) {
             OutlinedButton(onClick = { confirmRedo = true }) { Text("Refazer a classificação") }
         }
         GeminiCard(vm, all)
-        Text("Acha Figurinha · versão de teste 0.3", fontSize = 13.sp, color = C.Muted)
+        Text("Acha Figurinha · versão de teste 0.4", fontSize = 13.sp, color = C.Muted)
     }
 
     if (confirmRedo) {

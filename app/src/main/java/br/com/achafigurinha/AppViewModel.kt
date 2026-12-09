@@ -15,6 +15,9 @@ import br.com.achafigurinha.data.Classification
 import br.com.achafigurinha.data.Classifier
 import br.com.achafigurinha.data.Gemini
 import br.com.achafigurinha.data.Importer
+import br.com.achafigurinha.data.Pack
+import br.com.achafigurinha.data.PackManager
+import br.com.achafigurinha.data.WaPacks
 import br.com.achafigurinha.data.Share
 import br.com.achafigurinha.data.Sticker
 import br.com.achafigurinha.data.StickerStore
@@ -32,6 +35,9 @@ import java.util.concurrent.ConcurrentHashMap
 
 const val CHIP_ALL = "Todas"
 const val CHIP_FAV = "Favoritas"
+
+/** Algo que a tela precisa abrir: o WhatsApp, ou o pedido de adicionar um pacote. */
+class LaunchRequest(val intent: Intent, val addPackId: String? = null)
 
 /** "Achei N parecidas, aplicar nelas também?" */
 class BulkSuggestion(
@@ -69,6 +75,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var editMode by mutableStateOf(false)
     var message by mutableStateOf<String?>(null)
     var bulk by mutableStateOf<BulkSuggestion?>(null)
+    // Pacotes do WhatsApp
+    private val packs by lazy { PackManager(app) }
+    var packList by mutableStateOf<List<Pack>>(emptyList())
+        private set
+    var packsAdded by mutableStateOf<Set<String>>(emptySet())
+        private set
+    var launchRequest by mutableStateOf<LaunchRequest?>(null)
+    var preparing by mutableStateOf(false)
+        private set
+    var quickHint by mutableStateOf(false)
+        private set
+    private var pendingOpen: Intent? = null
+    var building by mutableStateOf(false)
+        private set
+    var selection by mutableStateOf<List<String>>(emptyList())
+        private set
+    var selectionAnimated by mutableStateOf<Boolean?>(null)
+        private set
+    var namingWithAi by mutableStateOf(false)
+        private set
+
     /** Velocidade atual da classificação (figurinhas por minuto), 0 quando parada. */
     var ratePerMinute by mutableStateOf(0)
         private set
@@ -84,6 +111,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         loadLearned()
+        refreshPacks()
         viewModelScope.launch {
             store.load()
             loaded = true
@@ -262,8 +290,207 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- Enviar ----------
 
-    fun send(context: Context, s: Sticker) {
+    private fun learnFromSend(s: Sticker) {
+        // Aprendizado silencioso: a palavra buscada vira tag da figurinha enviada.
         val learnedWords = tokens(query).filter { it.length >= 3 && it !in STOP && !s.searchBlob.contains(it) }
+        store.updateOne(s.id) {
+            it.copy(
+                useCount = it.useCount + 1,
+                lastUsed = System.currentTimeMillis(),
+                tags = (it.tags + learnedWords).distinct(),
+            )
+        }
+        viewModelScope.launch { store.save() }
+    }
+
+    /**
+     * Jeito principal: a figurinha vai para o topo do pacote "Acha Figurinha" no WhatsApp
+     * e chega como figurinha de verdade.
+     */
+    fun sendAsSticker(s: Sticker) {
+        if (preparing) return
+        viewModelScope.launch {
+            preparing = true
+            val fillers = store.stickers.value
+                .filter { !it.hidden && it.id != s.id }
+                .sortedWith(compareByDescending<Sticker> { it.lastUsed }.thenByDescending { it.useCount }.thenByDescending { it.modified })
+            val outcome = withContext(Dispatchers.IO) { packs.pushToQuick(s, fillers) }
+            if (outcome is PackManager.Outcome.Fail) {
+                preparing = false
+                message = outcome.message
+                return@launch
+            }
+            val pack = (outcome as PackManager.Outcome.Ok).pack
+            val added = withContext(Dispatchers.IO) { packs.isAdded(pack.id) }
+            preparing = false
+            learnFromSend(s)
+            refreshPacks()
+            if (!added) {
+                launchRequest = LaunchRequest(packs.addIntent(pack), addPackId = pack.id)
+                return@launch
+            }
+            val open = packs.openWhatsAppIntent()
+            if (open == null) {
+                message = "Não encontrei o WhatsApp neste celular."
+                return@launch
+            }
+            if (!prefs.getBoolean("quick_hint", false)) {
+                prefs.edit().putBoolean("quick_hint", true).apply()
+                quickHint = true
+                pendingOpen = open
+            } else {
+                launchRequest = LaunchRequest(open)
+            }
+        }
+    }
+
+    /** Depois de ler a dica da primeira vez, abre o WhatsApp. */
+    fun dismissQuickHint() {
+        quickHint = false
+        pendingOpen?.let { launchRequest = LaunchRequest(it) }
+        pendingOpen = null
+    }
+
+    /** Resposta do WhatsApp ao "Adicionar pacote". */
+    fun onAddResult(packId: String, ok: Boolean, validationError: String?) {
+        viewModelScope.launch {
+            val added = ok || withContext(Dispatchers.IO) { packs.isAdded(packId) }
+            refreshPacks()
+            message = when {
+                added && WaPacks.isQuick(packId) ->
+                    "Pacote \"Acha Figurinha\" adicionado! Agora, a cada toque, a figurinha vai para o começo desse pacote. No WhatsApp, abra a conversa e toque no ícone de figurinhas."
+                added -> "Pacote adicionado ao WhatsApp! Ele aparece na bandeja de figurinhas."
+                validationError != null -> "O WhatsApp recusou o pacote: $validationError"
+                else -> null
+            }
+        }
+    }
+
+    fun refreshPacks() {
+        viewModelScope.launch {
+            val (list, addedIds) = withContext(Dispatchers.IO) {
+                val l = packs.packs()
+                l to l.filter { packs.isAdded(it.id) }.map { it.id }.toSet()
+            }
+            packList = list
+            packsAdded = addedIds
+        }
+    }
+
+    fun addPack(pack: Pack) {
+        launchRequest = LaunchRequest(packs.addIntent(pack), addPackId = pack.id)
+    }
+
+    fun deletePack(id: String) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { packs.delete(id) }
+            refreshPacks()
+        }
+    }
+
+    fun packFileUri(name: String): Uri = packs.fileUri(name)
+
+    // ---------- Montar pacote ----------
+
+    fun startBuilding() {
+        selection = emptyList()
+        selectionAnimated = null
+        building = true
+    }
+
+    fun cancelBuilding() {
+        building = false
+        selection = emptyList()
+        selectionAnimated = null
+    }
+
+    fun toggleSelect(s: Sticker) {
+        if (s.id in selection) {
+            selection = selection - s.id
+            if (selection.isEmpty()) selectionAnimated = null
+            return
+        }
+        if (selection.size >= WaPacks.MAX_STICKERS) {
+            message = "O WhatsApp aceita no máximo 30 figurinhas por pacote."
+            return
+        }
+        viewModelScope.launch {
+            val anim = withContext(Dispatchers.IO) { packs.isAnimated(Uri.parse(s.uri)) }
+            val locked = selectionAnimated
+            if (locked != null && anim != locked) {
+                message = if (locked) "Este pacote é de figurinhas animadas. O WhatsApp não mistura paradas e animadas no mesmo pacote."
+                else "Este pacote é de figurinhas paradas. O WhatsApp não mistura paradas e animadas no mesmo pacote."
+                return@launch
+            }
+            if (s.id !in selection && selection.size < WaPacks.MAX_STICKERS) {
+                selection = selection + s.id
+                selectionAnimated = anim
+            }
+        }
+    }
+
+    /** Completa a seleção com as primeiras da lista que está na tela (mesmo tipo). */
+    fun selectFirst(list: List<Sticker>) {
+        viewModelScope.launch {
+            val current = selection.toMutableList()
+            var locked = selectionAnimated
+            withContext(Dispatchers.IO) {
+                for (s in list) {
+                    if (current.size >= WaPacks.MAX_STICKERS) break
+                    if (s.id in current) continue
+                    val anim = packs.isAnimated(Uri.parse(s.uri))
+                    if (locked == null) locked = anim
+                    if (anim == locked) current.add(s.id)
+                }
+            }
+            selection = current
+            selectionAnimated = locked
+        }
+    }
+
+    /** Nome sugerido: o tema que domina; com o Gemini, um nome mais criativo. */
+    fun suggestPackName(onName: (String) -> Unit) {
+        val chosen = store.stickers.value.filter { it.id in selection }
+        val top = chosen.groupingBy { it.category }.eachCount().maxByOrNull { it.value }
+        val local = if (top != null && top.value * 10 >= chosen.size * 6) top.key
+        else "Meu pacote ${packList.count { !WaPacks.isQuick(it.id) } + 1}"
+        onName(local)
+        if (geminiKey.isBlank() || chosen.isEmpty()) return
+        val key = geminiKey
+        val model = geminiModel
+        viewModelScope.launch {
+            namingWithAi = true
+            val name = withContext(Dispatchers.IO) {
+                val imgs = chosen.take(6).mapNotNull { classifier.jpegForCloud(Uri.parse(it.uri)) }
+                Gemini.suggestName(key, model, imgs)
+            }
+            namingWithAi = false
+            if (!name.isNullOrBlank()) onName(name)
+        }
+    }
+
+    fun createPack(name: String) {
+        val chosen = selection.mapNotNull { id -> store.stickers.value.firstOrNull { it.id == id } }
+        viewModelScope.launch {
+            preparing = true
+            val outcome = withContext(Dispatchers.IO) { packs.createCustom(name, chosen) }
+            preparing = false
+            when (outcome) {
+                is PackManager.Outcome.Fail -> message = outcome.message
+                is PackManager.Outcome.Ok -> {
+                    cancelBuilding()
+                    refreshPacks()
+                    if (outcome.dropped > 0) {
+                        message = "${outcome.dropped} figurinha(s) ficaram de fora por não estarem no padrão do WhatsApp."
+                    }
+                    launchRequest = LaunchRequest(packs.addIntent(outcome.pack), addPackId = outcome.pack.id)
+                }
+            }
+        }
+    }
+
+    /** Jeito antigo: manda o arquivo pelo "compartilhar" (chega como foto). */
+    fun sendAsPhoto(context: Context, s: Sticker) {
         viewModelScope.launch {
             val uri = withContext(Dispatchers.IO) { Share.prepare(context, Uri.parse(s.uri)) }
             if (uri == null) {
@@ -276,15 +503,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 message = "Não encontrei o WhatsApp neste celular."
                 return@launch
             }
-            // Aprendizado silencioso: a palavra buscada vira tag da figurinha enviada.
-            store.updateOne(s.id) {
-                it.copy(
-                    useCount = it.useCount + 1,
-                    lastUsed = System.currentTimeMillis(),
-                    tags = (it.tags + learnedWords).distinct(),
-                )
-            }
-            store.save()
+            learnFromSend(s)
         }
     }
 

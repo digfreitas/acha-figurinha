@@ -8,7 +8,14 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.net.Uri
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -64,6 +71,32 @@ fun App(vm: AppViewModel = viewModel()) {
         if (uri != null) vm.onFolderPicked(uri)
     }
     val pick: () -> Unit = { picker.launch(Importer.initialUri()) }
+    val context = LocalContext.current
+
+    // Pedido "Adicionar pacote ao WhatsApp": precisa ser startActivityForResult.
+    var addingPackId by rememberSaveable { mutableStateOf<String?>(null) }
+    val addPack = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        val id = addingPackId
+        addingPackId = null
+        if (id != null) {
+            vm.onAddResult(id, r.resultCode == Activity.RESULT_OK, r.data?.getStringExtra("validation_error"))
+        }
+    }
+    val req = vm.launchRequest
+    LaunchedEffect(req) {
+        if (req == null) return@LaunchedEffect
+        vm.launchRequest = null
+        try {
+            if (req.addPackId != null) {
+                addingPackId = req.addPackId
+                addPack.launch(req.intent)
+            } else {
+                context.startActivity(req.intent)
+            }
+        } catch (e: ActivityNotFoundException) {
+            vm.message = "Não encontrei o WhatsApp neste celular, ou ele é antigo demais para pacotes de figurinhas."
+        }
+    }
 
     when {
         !vm.loaded -> Box(Modifier.fillMaxSize().background(C.Ground))
@@ -79,6 +112,26 @@ fun App(vm: AppViewModel = viewModel()) {
             confirmButton = { TextButton(onClick = { vm.message = null }) { Text("OK") } },
             text = { Text(msg) },
         )
+    }
+
+    if (vm.quickHint) {
+        AlertDialog(
+            onDismissRequest = { vm.dismissQuickHint() },
+            title = { Text("Ela está no WhatsApp!") },
+            text = {
+                Text(
+                    "A figurinha foi para o começo do pacote \"Acha Figurinha\". No WhatsApp, abra a conversa, " +
+                        "toque no ícone de figurinhas ao lado de \"Mensagem\" e escolha esse pacote. Ela é a primeira."
+                )
+            },
+            confirmButton = { TextButton(onClick = { vm.dismissQuickHint() }) { Text("Abrir o WhatsApp") } },
+        )
+    }
+
+    if (vm.preparing) {
+        Box(Modifier.fillMaxSize().background(Color(0x66000000)), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(color = Color.White)
+        }
     }
 
     // "Achei N parecidas, aplicar nelas também?"
@@ -129,7 +182,7 @@ private fun MainTabs(vm: AppViewModel, pick: () -> Unit) {
         Box(Modifier.padding(padding)) {
             when (tab) {
                 0 -> HomeScreen(vm, onShowProgress = { vm.showImporting = true })
-                1 -> PacksScreen()
+                1 -> PacksScreen(vm)
                 else -> SettingsScreen(vm, pick)
             }
         }

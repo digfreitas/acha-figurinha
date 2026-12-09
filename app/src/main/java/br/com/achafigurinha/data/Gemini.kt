@@ -80,6 +80,52 @@ object Gemini {
         }
     }
 
+    /** Sugere um nome curto para um pacote, olhando algumas figurinhas. Rede: fora da thread principal. */
+    fun suggestName(key: String, model: String, images: List<ByteArray>): String? {
+        if (images.isEmpty()) return null
+        val parts = JSONArray().put(
+            JSONObject().put(
+                "text",
+                "Estas figurinhas vão formar um pacote de WhatsApp de um brasileiro. " +
+                    "Sugira um nome curto e divertido em português, com no máximo 4 palavras, sem emoji e sem aspas. " +
+                    "Responda só o nome.",
+            )
+        )
+        images.forEach { img ->
+            parts.put(
+                JSONObject().put(
+                    "inline_data",
+                    JSONObject().put("mime_type", "image/jpeg").put("data", Base64.encodeToString(img, Base64.NO_WRAP)),
+                )
+            )
+        }
+        val body = JSONObject()
+            .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts)))
+            .put("generationConfig", JSONObject().put("temperature", 0.8))
+        val url = URL("https://generativelanguage.googleapis.com/v1beta/models/${model.trim()}:generateContent")
+        val conn = url.openConnection() as HttpURLConnection
+        return try {
+            conn.requestMethod = "POST"
+            conn.doOutput = true
+            conn.connectTimeout = 15_000
+            conn.readTimeout = 30_000
+            conn.setRequestProperty("Content-Type", "application/json")
+            conn.setRequestProperty("x-goog-api-key", key.trim())
+            conn.outputStream.use { it.write(body.toString().toByteArray()) }
+            if (conn.responseCode !in 200..299) return null
+            val text = conn.inputStream.bufferedReader().use { it.readText() }
+            val partsArr = JSONObject(text).optJSONArray("candidates")?.optJSONObject(0)
+                ?.optJSONObject("content")?.optJSONArray("parts") ?: return null
+            val sb = StringBuilder()
+            for (i in 0 until partsArr.length()) sb.append(partsArr.optJSONObject(i)?.optString("text") ?: "")
+            sb.toString().lineSequence().map { it.trim().trim('"', '*', '.') }.firstOrNull { it.isNotEmpty() }?.take(60)
+        } catch (e: Exception) {
+            null
+        } finally {
+            conn.disconnect()
+        }
+    }
+
     private fun parse(response: String, n: Int): List<Item?> {
         val partsArr = JSONObject(response)
             .optJSONArray("candidates")?.optJSONObject(0)

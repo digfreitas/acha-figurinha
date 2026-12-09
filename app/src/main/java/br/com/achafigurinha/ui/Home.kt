@@ -187,7 +187,7 @@ fun HomeScreen(vm: AppViewModel, onShowProgress: () -> Unit) {
             Column(Modifier.weight(1f)) {
                 Text("${results.size.br()} figurinhas", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = C.Ink)
                 Text(
-                    if (vm.editMode) "Toque numa figurinha para editar" else "Toque para enviar no WhatsApp",
+                    if (vm.editMode) "Toque numa figurinha para editar" else "Toque para mandar como figurinha",
                     fontSize = 13.sp, color = C.Muted,
                 )
             }
@@ -223,7 +223,7 @@ fun HomeScreen(vm: AppViewModel, onShowProgress: () -> Unit) {
                 items(results, key = { it.id }) { s ->
                     StickerTile(
                         s,
-                        onClick = { if (vm.editMode) openId = s.id else vm.send(context, s) },
+                        onClick = { if (vm.editMode) openId = s.id else vm.sendAsSticker(s) },
                         onLongClick = { openId = s.id },
                     )
                 }
