@@ -11,7 +11,7 @@ import java.net.URL
  * Só roda se o usuário colar a própria chave do Google AI Studio nos Ajustes.
  */
 object Gemini {
-    const val DEFAULT_MODEL = "gemini-2.5-flash-lite"
+    const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
 
     data class Item(val category: String, val tags: List<String>)
 
