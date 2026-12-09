@@ -13,20 +13,37 @@ import org.json.JSONObject
 import java.io.File
 
 /** Guarda a lista de figurinhas e o que a IA descobriu num arquivo JSON dentro do app. */
-class StickerStore(context: Context) {
+class StickerStore private constructor(context: Context) {
     private val file = File(context.filesDir, "stickers.json")
     private val saveLock = Mutex()
+    private val loadLock = Mutex()
+    @Volatile private var loaded = false
+
+    companion object {
+        @Volatile private var instance: StickerStore? = null
+
+        /** Uma só lista para o app inteiro (tela e trabalho em segundo plano). */
+        fun get(context: Context): StickerStore =
+            instance ?: synchronized(this) {
+                instance ?: StickerStore(context.applicationContext).also { instance = it }
+            }
+    }
 
     private val _stickers = MutableStateFlow<List<Sticker>>(emptyList())
     val stickers: StateFlow<List<Sticker>> = _stickers
 
+    /** Lê do arquivo uma vez só; depois a lista em memória é a fonte. */
     suspend fun load(): Unit = withContext(Dispatchers.IO) {
-        if (!file.exists()) return@withContext
-        runCatching {
-            val arr = JSONArray(file.readText())
-            val list = ArrayList<Sticker>(arr.length())
-            for (i in 0 until arr.length()) list.add(fromJson(arr.getJSONObject(i)))
-            _stickers.value = list
+        loadLock.withLock {
+            if (loaded) return@withLock
+            loaded = true
+            if (!file.exists()) return@withLock
+            runCatching {
+                val arr = JSONArray(file.readText())
+                val list = ArrayList<Sticker>(arr.length())
+                for (i in 0 until arr.length()) list.add(fromJson(arr.getJSONObject(i)))
+                _stickers.value = list
+            }
         }
     }
 

@@ -22,10 +22,10 @@ object Gemini {
         data class Error(val message: String) : Result()
     }
 
-    private fun prompt(n: Int) = """
+    private fun prompt(n: Int, themes: List<String>) = """
         Você organiza figurinhas de WhatsApp de um brasileiro. Vou mandar $n figurinhas numeradas.
         Para cada uma, na mesma ordem, diga o tema e as tags.
-        Temas permitidos (use exatamente um destes textos): ${Categories.ALL.joinToString(", ")}.
+        Temas permitidos (use exatamente um destes textos): ${themes.joinToString(", ")}.
         Tags: de 4 a 8 palavras ou expressões curtas em português, minúsculas e sem acento, pensando em como
         a pessoa buscaria essa figurinha: emoção ou intenção (ex.: deboche, ironia, indireta, raiva, carinho,
         vergonha, comemoração), situação de uso, o texto escrito nela e o que ou quem aparece.
@@ -33,8 +33,8 @@ object Gemini {
     """.trimIndent()
 
     /** Chamada de rede: rodar fora da thread principal. */
-    fun classify(key: String, model: String, images: List<ByteArray>): Result {
-        val parts = JSONArray().put(JSONObject().put("text", prompt(images.size)))
+    fun classify(key: String, model: String, images: List<ByteArray>, themes: List<String>): Result {
+        val parts = JSONArray().put(JSONObject().put("text", prompt(images.size, themes)))
         images.forEachIndexed { i, img ->
             parts.put(JSONObject().put("text", "Figurinha ${i + 1}:"))
             parts.put(
@@ -72,7 +72,7 @@ object Gemini {
                 code == 404 -> Result.Error("Modelo \"${model.trim()}\" não encontrado. Confira o nome do modelo.")
                 code !in 200..299 -> Result.Error("O Gemini respondeu com erro $code: ${googleMessage(text)}")
                 else -> {
-                    val items = parse(text, images.size)
+                    val items = parse(text, images.size, themes)
                     if (items.all { it == null }) {
                         Result.Error("O Gemini respondeu num formato inesperado: ${text.take(160)}")
                     } else {
@@ -140,7 +140,7 @@ object Gemini {
     private fun googleMessage(body: String): String =
         runCatching { JSONObject(body).getJSONObject("error").getString("message") }.getOrDefault(body).take(160)
 
-    private fun parse(response: String, n: Int): List<Item?> {
+    private fun parse(response: String, n: Int, themes: List<String>): List<Item?> {
         val partsArr = JSONObject(response)
             .optJSONArray("candidates")?.optJSONObject(0)
             ?.optJSONObject("content")?.optJSONArray("parts") ?: return List(n) { null }
@@ -159,7 +159,7 @@ object Gemini {
             val cat = o.optString("tema").ifEmpty { o.optString("categoria") }.trim()
             val tagsArr = o.optJSONArray("tags") ?: JSONArray()
             val tags = (0 until tagsArr.length()).map { fold(tagsArr.optString(it).trim()) }.filter { it.isNotEmpty() }
-            Item(if (cat in Categories.ALL) cat else "", tags)
+            Item(if (cat in themes) cat else "", tags)
         }
     }
 }

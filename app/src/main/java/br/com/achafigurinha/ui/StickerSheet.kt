@@ -72,6 +72,7 @@ fun StickerSheet(s: Sticker, vm: AppViewModel, onDismiss: () -> Unit) {
     }
     var categoryMenu by remember { mutableStateOf(false) }
     var addingTag by remember { mutableStateOf(false) }
+    var newTheme by remember { mutableStateOf(false) }
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = Color.White) {
         Column(
@@ -100,15 +101,22 @@ fun StickerSheet(s: Sticker, vm: AppViewModel, onDismiss: () -> Unit) {
                         trailingIcon = { Icon(Icons.Filled.ArrowDropDown, "Mudar tema", Modifier.size(18.dp)) },
                     )
                     DropdownMenu(expanded = categoryMenu, onDismissRequest = { categoryMenu = false }) {
-                        Categories.ALL.forEach { c ->
+                        vm.themes.forEach { c ->
                             DropdownMenuItem(
-                                text = { Text(c) },
+                                text = { Text(c, fontWeight = if (c == s.category) FontWeight.Bold else FontWeight.Normal) },
                                 onClick = {
                                     vm.setCategory(s.id, c)
                                     categoryMenu = false
                                 },
                             )
                         }
+                        DropdownMenuItem(
+                            text = { Text("+ Novo tema", fontWeight = FontWeight.Bold, color = C.Accent) },
+                            onClick = {
+                                categoryMenu = false
+                                newTheme = true
+                            },
+                        )
                     }
                 }
                 Spacer(Modifier.width(10.dp))
@@ -189,6 +197,13 @@ fun StickerSheet(s: Sticker, vm: AppViewModel, onDismiss: () -> Unit) {
                 onClick = { vm.sendAsPhoto(context, s) },
                 modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 4.dp),
             ) { Text("Enviar como foto", fontWeight = FontWeight.Bold) }
+        }
+    }
+
+    if (newTheme) {
+        NameDialog("Novo tema", "", "Criar e usar", onDismiss = { newTheme = false }) { typed ->
+            newTheme = false
+            vm.createTheme(typed)?.let { vm.setCategory(s.id, it) }
         }
     }
 

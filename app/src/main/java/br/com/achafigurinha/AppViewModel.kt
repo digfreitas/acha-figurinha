@@ -14,6 +14,10 @@ import br.com.achafigurinha.data.Categories
 import br.com.achafigurinha.data.Classification
 import br.com.achafigurinha.data.Classifier
 import br.com.achafigurinha.data.Gemini
+import br.com.achafigurinha.data.GeminiRunner
+import br.com.achafigurinha.data.GeminiScheduler
+import br.com.achafigurinha.data.GeminiStatus
+import br.com.achafigurinha.data.Themes
 import br.com.achafigurinha.data.Importer
 import br.com.achafigurinha.data.Pack
 import br.com.achafigurinha.data.PackManager
@@ -53,7 +57,7 @@ private const val SIMILAR_MAX_DISTANCE = 10
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("acha", Context.MODE_PRIVATE)
-    private val store = StickerStore(app)
+    private val store = StickerStore.get(app)
     private val classifier by lazy { Classifier(app) }
     private var processJob: Job? = null
     private var geminiJob: Job? = null
@@ -107,9 +111,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var geminiModel by mutableStateOf(prefs.getString("gemini_model", Gemini.DEFAULT_MODEL) ?: Gemini.DEFAULT_MODEL)
         private set
-    var geminiRunning by mutableStateOf(false)
+    /** Andamento do Gemini (vale também para o trabalho em segundo plano). */
+    val geminiRunning: StateFlow<Boolean> = GeminiStatus.running
+    val geminiStatus: StateFlow<String?> = GeminiStatus.text
+    var geminiBackground by mutableStateOf(GeminiScheduler.enabled(app))
         private set
-    var geminiStatus by mutableStateOf<String?>(null)
+    var geminiAnyConditions by mutableStateOf(GeminiScheduler.anyConditions(app))
+        private set
+
+    /** Todos os temas (fixos, criados por você e automáticos), na ordem do menu. */
+    var themes by mutableStateOf(Themes.all(app))
+        private set
+    var autoThemes by mutableStateOf(Themes.auto(app))
+        private set
+    var grouping by mutableStateOf(false)
         private set
 
     init {
@@ -120,6 +135,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             loaded = true
             if (treeUri != null) rescan()
         }
+        if (geminiBackground && geminiKey.isNotBlank()) GeminiScheduler.schedule(app)
     }
 
     // ---------- Pasta e importação ----------
@@ -226,6 +242,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             flushHashes(hashes)
             store.save()
+
+            // 3) Primeira vez com tudo classificado: cria os grupos automáticos.
+            if (isActive && !prefs.getBoolean("auto_grouped", false) &&
+                store.stickers.value.isNotEmpty() && store.stickers.value.all { it.processed }
+            ) {
+                prefs.edit().putBoolean("auto_grouped", true).apply()
+                val n = groupNow()
+                if (n > 0) message = "Criei $n grupos novos a partir das suas figurinhas. Veja nos filtros da busca e em Ajustes › Temas."
+            }
         }
     }
 
@@ -641,106 +666,200 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         geminiKey = key.trim()
         geminiModel = model.trim().ifEmpty { Gemini.DEFAULT_MODEL }
         prefs.edit().putString("gemini_key", geminiKey).putString("gemini_model", geminiModel).apply()
-        geminiStatus = if (geminiKey.isEmpty()) "Chave apagada. Tudo volta a rodar só no celular." else "Chave salva."
+        GeminiStatus.text.value =
+            if (geminiKey.isEmpty()) "Chave apagada. Tudo volta a rodar só no celular." else "Chave salva."
+        if (geminiKey.isEmpty()) GeminiScheduler.cancel(getApplication())
+        else if (geminiBackground) GeminiScheduler.schedule(getApplication())
+    }
+
+    /** Liga/desliga o Gemini em segundo plano. */
+    fun setGeminiBackground(on: Boolean) {
+        geminiBackground = on
+        prefs.edit().putBoolean("gemini_bg", on).apply()
+        if (on && geminiKey.isNotBlank()) {
+            GeminiScheduler.schedule(getApplication())
+            GeminiStatus.text.value = if (geminiAnyConditions) "Vai continuar em segundo plano."
+            else "Vai continuar em segundo plano quando o celular estiver carregando e no Wi‑Fi."
+        } else {
+            GeminiScheduler.cancel(getApplication())
+        }
+    }
+
+    /** Liberar para rodar também sem carregador e nos dados móveis. */
+    fun setGeminiAnyConditions(on: Boolean) {
+        geminiAnyConditions = on
+        prefs.edit().putBoolean("gemini_bg_any", on).apply()
+        if (geminiBackground && geminiKey.isNotBlank()) GeminiScheduler.schedule(getApplication())
     }
 
     fun stopGemini() {
         geminiJob?.cancel()
-        geminiStatus = "Pausado. Toque em Melhorar para continuar."
+        GeminiScheduler.cancel(getApplication())
+        GeminiStatus.text.value = "Pausado. Toque em Melhorar para continuar."
     }
 
-    /** Ordem: primeiro as que a IA local entendeu menos. */
-    private fun cloudPriority(category: String) = when (category) {
-        Categories.OTHER -> 0
-        Categories.PEOPLE -> 1
-        Categories.PHRASES -> 2
-        Categories.REACT -> 3
-        else -> 4
-    }
-
+    /** Roda agora, com o app aberto. Se o segundo plano estiver ligado, ele continua depois. */
     fun startGemini() {
         if (geminiKey.isBlank() || geminiJob?.isActive == true) return
-        val key = geminiKey
-        val model = geminiModel
         geminiJob = viewModelScope.launch(Dispatchers.IO) {
-            geminiRunning = true
-            geminiStatus = "Analisando com o Gemini…"
-            var waits = 0
-            var errors = 0
-            try {
-                while (isActive) {
-                    val batch = store.stickers.value
-                        .filter { it.processed && !it.cloud && !it.hidden && !it.userEdited }
-                        .sortedBy { cloudPriority(it.category) }
-                        .take(6)
-                    if (batch.isEmpty()) {
-                        geminiStatus = "Pronto! Todas foram analisadas pelo Gemini."
-                        break
+            val outcome = GeminiRunner(getApplication()).run()
+            if (outcome == GeminiRunner.Outcome.BUSY) {
+                GeminiStatus.text.value = "O Gemini já está rodando em segundo plano."
+            }
+            if (geminiBackground && outcome != GeminiRunner.Outcome.DONE && outcome != GeminiRunner.Outcome.BAD_KEY) {
+                GeminiScheduler.schedule(getApplication(), delayMinutes = if (outcome == GeminiRunner.Outcome.LIMITED) 60 else 5)
+            }
+        }
+    }
+
+    // ---------- Temas ----------
+
+    private fun refreshThemes() {
+        themes = Themes.all(getApplication())
+        autoThemes = Themes.auto(getApplication())
+    }
+
+    /** Cria um tema novo. Devolve o nome final, ou nulo se não deu. */
+    fun createTheme(raw: String): String? {
+        val name = raw.trim().replace(Regex("\\s+"), " ").take(40)
+        if (name.isEmpty()) return null
+        val existing = themes.firstOrNull { fold(it) == fold(name) }
+        if (existing != null) return existing
+        Themes.addCustom(getApplication(), name)
+        refreshThemes()
+        return name
+    }
+
+    fun renameTheme(old: String, raw: String) {
+        val new = raw.trim().replace(Regex("\\s+"), " ").take(40)
+        if (new.isEmpty() || new == old || Themes.isFixed(old)) return
+        if (themes.any { it != old && fold(it) == fold(new) }) {
+            message = "Já existe um tema chamado \"$new\"."
+            return
+        }
+        Themes.rename(getApplication(), old, new)
+        store.update { list -> list.map { if (it.category == old) it.copy(category = new) else it } }
+        learned.entries.forEach { if (it.value == old) learned[it.key] = new }
+        saveLearned()
+        if (chip == old) chip = new
+        refreshThemes()
+        viewModelScope.launch { store.save() }
+    }
+
+    /** Apaga o tema; as figurinhas dele voltam para "Outras". */
+    fun deleteTheme(name: String) {
+        if (Themes.isFixed(name)) return
+        Themes.remove(getApplication(), name)
+        store.update { list -> list.map { if (it.category == name) it.copy(category = Categories.OTHER) else it } }
+        learned.entries.removeAll { it.value == name }
+        saveLearned()
+        if (chip == name) chip = CHIP_ALL
+        refreshThemes()
+        viewModelScope.launch { store.save() }
+    }
+
+    /** Botão "Agrupar de novo". */
+    fun regroup() {
+        if (grouping) return
+        viewModelScope.launch(Dispatchers.Default) {
+            val n = groupNow()
+            message = if (n > 0) "Pronto: $n grupos automáticos." else "Não achei grupos grandes o bastante para criar."
+        }
+    }
+
+    /**
+     * Agrupamento automático, sem Gemini. Olha as figurinhas que caíram em temas genéricos
+     * (Outras, Pessoas e memes, Frases) e as dos grupos automáticos anteriores:
+     * 1) palavras que se repetem muito (texto lido e o que a IA viu: "cachorro", "bebe"...)
+     * 2) imagens muito parecidas entre si (variações da mesma figurinha)
+     * Não mexe nas que você corrigiu.
+     */
+    private suspend fun groupNow(): Int {
+        grouping = true
+        try {
+            val ctx = getApplication<Application>()
+            val oldAuto = Themes.auto(ctx).toSet()
+            val generic = setOf(Categories.OTHER, Categories.PEOPLE, Categories.PHRASES) + oldAuto
+            val all = store.stickers.value
+            val pool = all.filter { it.processed && !it.hidden && !it.userEdited && it.category in generic }
+            if (pool.size < 20) return 0
+            val taken = (Themes.all(ctx).toSet() - oldAuto).map { fold(it) }.toSet()
+
+            // 1) Palavras frequentes
+            val freq = HashMap<String, Int>()
+            pool.forEach { s ->
+                s.tags.asSequence()
+                    .filter { it.length >= 3 && it !in Themes.STOPWORDS && it !in taken && !it.any(Char::isDigit) }
+                    .toSet()
+                    .forEach { freq[it] = (freq[it] ?: 0) + 1 }
+            }
+            val minSize = maxOf(12, pool.size / 250)
+            val words = freq.entries.filter { it.value >= minSize }.sortedByDescending { it.value }.take(18).map { it.key }
+            val rank = words.withIndex().associate { it.value to it.index }
+            val assign = HashMap<String, String>() // id da figurinha -> nome do grupo
+            pool.forEach { s ->
+                val best = s.tags.mapNotNull { t -> rank[t]?.let { t to it } }.minByOrNull { it.second }?.first
+                if (best != null) assign[s.id] = Themes.prettyName(best)
+            }
+
+            // 2) Imagens parecidas entre as que sobraram
+            val rest = pool.filter { it.id !in assign && it.hashed }
+            if (rest.size in 2..6000) {
+                val parent = IntArray(rest.size) { it }
+                fun root(i: Int): Int {
+                    var x = i
+                    while (parent[x] != x) {
+                        parent[x] = parent[parent[x]]
+                        x = parent[x]
                     }
-                    val images = batch.map { it to classifier.jpegForCloud(Uri.parse(it.uri)) }
-                    val unreadable = images.filter { it.second == null }.map { it.first.id }.toHashSet()
-                    val valid = images.filter { it.second != null }
-                    if (valid.isEmpty()) {
-                        store.update { list -> list.map { if (it.id in unreadable) it.copy(cloud = true) else it } }
-                        continue
-                    }
-                    when (val r = Gemini.classify(key, model, valid.map { it.second!! })) {
-                        is Gemini.Result.Ok -> {
-                            waits = 0
-                            errors = 0
-                            geminiStatus = "Analisando com o Gemini…"
-                            val byId = HashMap<String, Gemini.Item?>()
-                            valid.forEachIndexed { i, (s, _) -> byId[s.id] = r.items.getOrNull(i) }
-                            store.update { list ->
-                                list.map { s ->
-                                    when {
-                                        s.id in unreadable -> s.copy(cloud = true)
-                                        !byId.containsKey(s.id) || s.userEdited -> s
-                                        else -> {
-                                            val item = byId[s.id]
-                                            if (item == null) {
-                                                s.copy(cloud = true)
-                                            } else {
-                                                s.copy(
-                                                    cloud = true,
-                                                    category = item.category.ifEmpty { s.category },
-                                                    tags = (item.tags + s.tags).distinct().take(18),
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            store.save()
-                            delay(4_500) // fica abaixo do limite por minuto do plano grátis
-                        }
-                        is Gemini.Result.RateLimited -> {
-                            waits++
-                            if (waits > 3) {
-                                geminiStatus = "Limite grátis do Gemini atingido. Tente de novo mais tarde; o limite renova todo dia."
-                                break
-                            }
-                            geminiStatus = "Esperando o limite do Gemini liberar…"
-                            delay(65_000)
-                        }
-                        is Gemini.Result.BadKey -> {
-                            geminiStatus = "A chave não funcionou. Confira se colou a chave inteira."
-                            break
-                        }
-                        is Gemini.Result.Error -> {
-                            errors++
-                            if (errors > 5) {
-                                geminiStatus = r.message
-                                break
-                            }
-                            geminiStatus = "Tentando de novo (${errors}/5): ${r.message}"
-                            delay(10_000L * errors)
-                        }
+                    return x
+                }
+                for (i in rest.indices) for (j in i + 1 until rest.size) {
+                    if (Classifier.distance(rest[i].hash, rest[j].hash) <= 5) {
+                        val a = root(i)
+                        val b = root(j)
+                        if (a != b) parent[a] = b
                     }
                 }
-            } finally {
-                geminiRunning = false
+                val clusters = rest.indices.groupBy { root(it) }.values.filter { it.size >= 8 }
+                    .sortedByDescending { it.size }.take(10)
+                var n = 0
+                val usedNames = assign.values.toMutableSet()
+                clusters.forEach { members ->
+                    val tagCount = HashMap<String, Int>()
+                    members.forEach { i ->
+                        rest[i].tags.filter { it.length >= 3 && it !in Themes.STOPWORDS && it !in taken }
+                            .forEach { tagCount[it] = (tagCount[it] ?: 0) + 1 }
+                    }
+                    var name = tagCount.entries.maxByOrNull { it.value }?.key?.let { Themes.prettyName(it) }
+                    if (name == null || name in usedNames) name = "Parecidas ${++n}"
+                    usedNames.add(name)
+                    members.forEach { i -> assign[rest[i].id] = name }
+                }
             }
+
+            // Grupos muito pequenos não valem a pena
+            val sizes = assign.values.groupingBy { it }.eachCount()
+            val finalNames = sizes.filter { it.value >= 8 }.keys
+            val newAuto = finalNames.toList().sortedByDescending { sizes[it] }
+
+            store.update { list ->
+                list.map { s ->
+                    when {
+                        s.userEdited || s.hidden -> s
+                        assign[s.id]?.let { it in finalNames } == true -> s.copy(category = assign[s.id]!!)
+                        // Estava num grupo automático antigo que não existe mais: volta para Outras.
+                        s.category in oldAuto && s.category !in finalNames -> s.copy(category = Categories.OTHER)
+                        else -> s
+                    }
+                }
+            }
+            Themes.setAuto(ctx, newAuto)
+            withContext(Dispatchers.Main) { refreshThemes() }
+            store.save()
+            return newAuto.size
+        } finally {
+            grouping = false
         }
     }
 }

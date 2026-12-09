@@ -1,6 +1,13 @@
 package br.com.achafigurinha.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Row
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Switch
+import br.com.achafigurinha.data.Themes
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -62,8 +69,9 @@ fun SettingsScreen(vm: AppViewModel, onPick: () -> Unit) {
         Card("Classificação", "A IA roda no seu celular, sem internet. Refazer apaga temas e tags, inclusive as suas correções.") {
             OutlinedButton(onClick = { confirmRedo = true }) { Text("Refazer a classificação") }
         }
+        ThemesCard(vm, all)
         GeminiCard(vm, all)
-        Text("Acha Figurinha · versão de teste 0.7", fontSize = 13.sp, color = C.Muted)
+        Text("Acha Figurinha · versão de teste 0.8", fontSize = 13.sp, color = C.Muted)
     }
 
     if (confirmRedo) {
@@ -112,22 +120,130 @@ private fun GeminiCard(vm: AppViewModel, all: List<Sticker>) {
         OutlinedButton(onClick = { vm.saveGemini(key, model) }) { Text("Salvar") }
 
         if (vm.geminiKey.isNotBlank()) {
+            val running by vm.geminiRunning.collectAsStateWithLifecycle()
             Text(
                 "${done.br()} de ${eligible.br()} já melhoradas pelo Gemini",
                 fontSize = 14.sp, fontWeight = FontWeight.Bold, color = C.Ink,
             )
-            if (vm.geminiRunning) {
+            if (running) {
                 OutlinedButton(onClick = { vm.stopGemini() }) { Text("Pausar") }
             } else {
                 Button(onClick = { vm.startGemini() }) { Text("Melhorar com o Gemini") }
             }
+            SwitchRow(
+                "Continuar em segundo plano",
+                "Segue trabalhando com o app fechado e o celular guardado.",
+                vm.geminiBackground,
+            ) { vm.setGeminiBackground(it) }
+            if (vm.geminiBackground) {
+                SwitchRow(
+                    "Rodar a qualquer hora",
+                    "Desligado: só quando estiver carregando e no Wi‑Fi (recomendado). Ligado: também na bateria e nos dados móveis.",
+                    vm.geminiAnyConditions,
+                ) { vm.setGeminiAnyConditions(it) }
+            }
             Text(
-                "No plano grátis o Google limita quantas dá pra fazer por dia. Com muitas figurinhas, pode levar alguns dias; o app continua de onde parou. Deixe o app aberto enquanto roda.",
+                if (vm.geminiBackground) {
+                    "No plano grátis o Google limita quantas dá pra fazer por dia; o app continua sozinho no dia seguinte. " +
+                        "Se parar de vez, tire o Acha Figurinha da otimização de bateria do Android."
+                } else {
+                    "No plano grátis o Google limita quantas dá pra fazer por dia. Sem o segundo plano, deixe o app aberto enquanto roda."
+                },
                 fontSize = 12.sp, lineHeight = 17.sp, color = C.Muted,
             )
         }
-        vm.geminiStatus?.let { Text(it, fontSize = 13.sp, color = C.AccentDark) }
+        val status by vm.geminiStatus.collectAsStateWithLifecycle()
+        status?.let { Text(it, fontSize = 13.sp, color = C.AccentDark) }
     }
+}
+
+@Composable
+private fun SwitchRow(title: String, body: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(title, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = C.Ink)
+            Text(body, fontSize = 12.sp, lineHeight = 17.sp, color = C.Muted)
+        }
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+/** Temas criados por você e pelos grupos automáticos: renomear, apagar, criar, reagrupar. */
+@Composable
+private fun ThemesCard(vm: AppViewModel, all: List<Sticker>) {
+    val counts = remember(all) { all.filter { !it.hidden }.groupingBy { it.category }.eachCount() }
+    val extra = vm.themes.filter { !Themes.isFixed(it) }
+    var renaming by remember { mutableStateOf<String?>(null) }
+    var deleting by remember { mutableStateOf<String?>(null) }
+    var creating by remember { mutableStateOf(false) }
+
+    Card(
+        "Temas",
+        "Além dos 13 temas fixos, o app cria grupos sozinho com as figurinhas que caíram em Outras, " +
+            "Pessoas e memes e Frases, pelas palavras que se repetem e pelas imagens parecidas. Sem Gemini.",
+    ) {
+        if (extra.isEmpty()) {
+            Text("Nenhum tema extra ainda.", fontSize = 14.sp, color = C.Muted)
+        }
+        extra.forEach { t ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(t, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = C.Ink)
+                    Text(
+                        "${(counts[t] ?: 0).br()} figurinhas" + if (t in vm.autoThemes) " · automático" else "",
+                        fontSize = 12.sp, color = C.Muted,
+                    )
+                }
+                IconButton(onClick = { renaming = t }) { Icon(Icons.Filled.Edit, "Renomear $t", tint = C.Accent) }
+                IconButton(onClick = { deleting = t }) { Icon(Icons.Filled.Delete, "Apagar $t", tint = C.Muted) }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { creating = true }) { Text("+ Novo tema") }
+            OutlinedButton(onClick = { vm.regroup() }, enabled = !vm.grouping) {
+                Text(if (vm.grouping) "Agrupando…" else "Agrupar de novo")
+            }
+        }
+    }
+
+    renaming?.let { old ->
+        NameDialog("Renomear tema", old, "Salvar", onDismiss = { renaming = null }) {
+            vm.renameTheme(old, it)
+            renaming = null
+        }
+    }
+    if (creating) {
+        NameDialog("Novo tema", "", "Criar", onDismiss = { creating = false }) {
+            vm.createTheme(it)
+            creating = false
+        }
+    }
+    deleting?.let { t ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text("Apagar \"$t\"?") },
+            text = { Text("As figurinhas desse tema voltam para \"Outras\". Nada é apagado do celular.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.deleteTheme(t)
+                    deleting = null
+                }) { Text("Apagar") }
+            },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancelar") } },
+        )
+    }
+}
+
+@Composable
+fun NameDialog(title: String, initial: String, confirm: String, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
+    var value by remember { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { OutlinedTextField(value = value, onValueChange = { value = it }, singleLine = true, label = { Text("Nome") }) },
+        confirmButton = { TextButton(onClick = { onConfirm(value) }, enabled = value.isNotBlank()) { Text(confirm) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+    )
 }
 
 @Composable

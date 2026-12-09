@@ -26,10 +26,10 @@ data class Analysis(val classification: Classification, val hash: Long)
  * Chamar fora da thread principal.
  */
 class Classifier(private val context: Context) {
-    private val ocr = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-    private val labeler = ImageLabeling.getClient(
-        ImageLabelerOptions.Builder().setConfidenceThreshold(0.6f).build()
-    )
+    private val ocr by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
+    private val labeler by lazy {
+        ImageLabeling.getClient(ImageLabelerOptions.Builder().setConfidenceThreshold(0.6f).build())
+    }
 
     /**
      * [known]: impressões digitais já analisadas. Se a figurinha é repetida (mesma imagem),
