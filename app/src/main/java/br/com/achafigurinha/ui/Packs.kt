@@ -45,6 +45,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -70,6 +71,8 @@ import coil.compose.AsyncImage
 @Composable
 fun PacksScreen(vm: AppViewModel) {
     LaunchedEffect(Unit) { vm.refreshPacks() }
+    // Saiu da aba no meio da montagem/edição: descarta, para a lista voltar ao normal.
+    DisposableEffect(Unit) { onDispose { vm.cancelBuilding() } }
     if (vm.building) {
         PackBuilder(vm)
         return
