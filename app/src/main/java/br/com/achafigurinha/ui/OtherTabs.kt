@@ -134,13 +134,13 @@ private fun GeminiCard(vm: AppViewModel, all: List<Sticker>) {
                 "Continuar em segundo plano",
                 "Segue trabalhando com o app fechado e o celular guardado.",
                 vm.geminiBackground,
-            ) { vm.setGeminiBackground(it) }
+            ) { vm.changeGeminiBackground(it) }
             if (vm.geminiBackground) {
                 SwitchRow(
                     "Rodar a qualquer hora",
                     "Desligado: só quando estiver carregando e no Wi‑Fi (recomendado). Ligado: também na bateria e nos dados móveis.",
                     vm.geminiAnyConditions,
-                ) { vm.setGeminiAnyConditions(it) }
+                ) { vm.changeGeminiAnyConditions(it) }
             }
             Text(
                 if (vm.geminiBackground) {

@@ -673,7 +673,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Liga/desliga o Gemini em segundo plano. */
-    fun setGeminiBackground(on: Boolean) {
+    fun changeGeminiBackground(on: Boolean) {
         geminiBackground = on
         prefs.edit().putBoolean("gemini_bg", on).apply()
         if (on && geminiKey.isNotBlank()) {
@@ -686,7 +686,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Liberar para rodar também sem carregador e nos dados móveis. */
-    fun setGeminiAnyConditions(on: Boolean) {
+    fun changeGeminiAnyConditions(on: Boolean) {
         geminiAnyConditions = on
         prefs.edit().putBoolean("gemini_bg_any", on).apply()
         if (geminiBackground && geminiKey.isNotBlank()) GeminiScheduler.schedule(getApplication())
