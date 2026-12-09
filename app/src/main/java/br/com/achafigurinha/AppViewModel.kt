@@ -95,6 +95,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var namingWithAi by mutableStateOf(false)
         private set
+    /** Pacote sendo editado (nulo = montando um novo). */
+    var editingPack by mutableStateOf<Pack?>(null)
+        private set
 
     /** Velocidade atual da classificação (figurinhas por minuto), 0 quando parada. */
     var ratePerMinute by mutableStateOf(0)
@@ -393,13 +396,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // ---------- Montar pacote ----------
 
     fun startBuilding() {
+        editingPack = null
         selection = emptyList()
         selectionAnimated = null
         building = true
     }
 
+    /** Abre um pacote já criado para tirar/pôr figurinhas e trocar o nome. */
+    fun startEditing(pack: Pack) {
+        val existing = store.stickers.value.map { it.id }.toHashSet()
+        editingPack = pack
+        selection = pack.stickers.map { it.stickerId }.filter { it in existing }
+        selectionAnimated = pack.animated
+        building = true
+    }
+
     fun cancelBuilding() {
         building = false
+        editingPack = null
         selection = emptyList()
         selectionAnimated = null
     }
@@ -407,7 +421,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleSelect(s: Sticker) {
         if (s.id in selection) {
             selection = selection - s.id
-            if (selection.isEmpty()) selectionAnimated = null
+            if (selection.isEmpty() && editingPack == null) selectionAnimated = null
             return
         }
         if (selection.size >= WaPacks.MAX_STICKERS) {
@@ -450,6 +464,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Nome sugerido: o tema que domina; com o Gemini, um nome mais criativo. */
     fun suggestPackName(onName: (String) -> Unit) {
+        editingPack?.let {
+            onName(it.name)
+            return
+        }
         val chosen = store.stickers.value.filter { it.id in selection }
         val top = chosen.groupingBy { it.category }.eachCount().maxByOrNull { it.value }
         val local = if (top != null && top.value * 10 >= chosen.size * 6) top.key
@@ -471,19 +489,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun createPack(name: String) {
         val chosen = selection.mapNotNull { id -> store.stickers.value.firstOrNull { it.id == id } }
+        val editingId = editingPack?.id
         viewModelScope.launch {
             preparing = true
-            val outcome = withContext(Dispatchers.IO) { packs.createCustom(name, chosen) }
+            val outcome = withContext(Dispatchers.IO) { packs.saveCustom(editingId, name, chosen) }
+            val alreadyAdded = outcome is PackManager.Outcome.Ok &&
+                withContext(Dispatchers.IO) { packs.isAdded(outcome.pack.id) }
             preparing = false
             when (outcome) {
                 is PackManager.Outcome.Fail -> message = outcome.message
                 is PackManager.Outcome.Ok -> {
                     cancelBuilding()
                     refreshPacks()
-                    if (outcome.dropped > 0) {
-                        message = "${outcome.dropped} figurinha(s) ficaram de fora por não estarem no padrão do WhatsApp."
+                    val dropped = if (outcome.dropped > 0) {
+                        " ${outcome.dropped} figurinha(s) ficaram de fora por não estarem no padrão do WhatsApp."
+                    } else ""
+                    if (alreadyAdded) {
+                        message = "Pacote \"${outcome.pack.name}\" atualizado. O WhatsApp mostra as mudanças na bandeja de figurinhas.$dropped"
+                    } else {
+                        if (dropped.isNotEmpty()) message = dropped.trim()
+                        launchRequest = LaunchRequest(packs.addIntent(outcome.pack), addPackId = outcome.pack.id)
                     }
-                    launchRequest = LaunchRequest(packs.addIntent(outcome.pack), addPackId = outcome.pack.id)
                 }
             }
         }

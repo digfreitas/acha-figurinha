@@ -63,7 +63,7 @@ fun SettingsScreen(vm: AppViewModel, onPick: () -> Unit) {
             OutlinedButton(onClick = { confirmRedo = true }) { Text("Refazer a classificação") }
         }
         GeminiCard(vm, all)
-        Text("Acha Figurinha · versão de teste 0.4", fontSize = 13.sp, color = C.Muted)
+        Text("Acha Figurinha · versão de teste 0.5", fontSize = 13.sp, color = C.Muted)
     }
 
     if (confirmRedo) {

@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -148,12 +149,14 @@ private fun Label(text: String) {
 @Composable
 private fun PackCard(p: Pack, vm: AppViewModel, onDelete: () -> Unit) {
     val added = p.id in vm.packsAdded
+    val editable = !WaPacks.isQuick(p.id)
     Row(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(20.dp))
             .background(Color.White)
             .border(1.dp, C.Border, RoundedCornerShape(20.dp))
+            .clickable(enabled = editable) { vm.startEditing(p) }
             .padding(14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -186,6 +189,9 @@ private fun PackCard(p: Pack, vm: AppViewModel, onDelete: () -> Unit) {
         } else {
             Button(onClick = { vm.addPack(p) }, shape = RoundedCornerShape(12.dp)) { Text("Adicionar", fontWeight = FontWeight.Bold) }
         }
+        if (editable) {
+            IconButton(onClick = { vm.startEditing(p) }) { Icon(Icons.Filled.Edit, "Editar pacote", tint = C.Accent) }
+        }
         IconButton(onClick = onDelete) { Icon(Icons.Filled.Delete, "Apagar pacote", tint = C.Muted) }
     }
 }
@@ -198,7 +204,12 @@ private fun PackBuilder(vm: AppViewModel) {
     val chips = remember(counts) {
         listOf(CHIP_ALL, CHIP_FAV) + counts.entries.sortedByDescending { it.value }.map { it.key }
     }
-    val results = remember(visible, vm.query, vm.chip) { vm.filter(visible) }
+    val filtered = remember(visible, vm.query, vm.chip) { vm.filter(visible) }
+    // Editando: as que já estão no pacote aparecem primeiro.
+    val results = remember(filtered, vm.editingPack) {
+        val inPack = vm.editingPack?.stickers?.map { it.stickerId }?.toHashSet()
+        if (inPack == null) filtered else filtered.sortedByDescending { it.id in inPack }
+    }
     var naming by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }
     var typed by remember { mutableStateOf(false) }
@@ -207,7 +218,7 @@ private fun PackBuilder(vm: AppViewModel) {
     Column(Modifier.fillMaxSize().background(C.Ground).padding(horizontal = 20.dp)) {
         Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { vm.cancelBuilding() }) { Icon(Icons.Filled.Close, "Cancelar", tint = C.Ink) }
-            Text("Novo pacote", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = C.Ink, modifier = Modifier.weight(1f))
+            Text(if (vm.editingPack != null) "Editar pacote" else "Novo pacote", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = C.Ink, modifier = Modifier.weight(1f))
             Text("${vm.selection.size}/${WaPacks.MAX_STICKERS}", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = C.Accent)
         }
         OutlinedTextField(
@@ -242,10 +253,12 @@ private fun PackBuilder(vm: AppViewModel) {
         }
         Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                when (vm.selectionAnimated) {
-                    null -> "Toque para escolher. Paradas e animadas não se misturam."
-                    true -> "Pacote de figurinhas animadas"
-                    false -> "Pacote de figurinhas paradas"
+                when {
+                    vm.selectionAnimated == null -> "Toque para escolher. Paradas e animadas não se misturam."
+                    vm.editingPack != null -> "Toque para tirar ou pôr. " +
+                        if (vm.selectionAnimated == true) "Pacote de animadas." else "Pacote de paradas."
+                    vm.selectionAnimated == true -> "Pacote de figurinhas animadas"
+                    else -> "Pacote de figurinhas paradas"
                 },
                 fontSize = 13.sp, lineHeight = 18.sp, color = C.Muted, modifier = Modifier.weight(1f),
             )
@@ -273,7 +286,11 @@ private fun PackBuilder(vm: AppViewModel) {
             shape = RoundedCornerShape(18.dp),
         ) {
             Text(
-                if (vm.selection.size < WaPacks.MIN_STICKERS) "Escolha pelo menos 3" else "Continuar com ${vm.selection.size}",
+                when {
+                    vm.selection.size < WaPacks.MIN_STICKERS -> "Escolha pelo menos 3"
+                    vm.editingPack != null -> "Salvar com ${vm.selection.size}"
+                    else -> "Continuar com ${vm.selection.size}"
+                },
                 fontSize = 17.sp, fontWeight = FontWeight.Bold,
             )
         }
@@ -307,7 +324,7 @@ private fun PackBuilder(vm: AppViewModel) {
                 TextButton(onClick = {
                     naming = false
                     vm.createPack(name)
-                }) { Text("Criar e adicionar") }
+                }) { Text(if (vm.editingPack != null) "Salvar" else "Criar e adicionar") }
             },
             dismissButton = { TextButton(onClick = { naming = false }) { Text("Voltar") } },
         )

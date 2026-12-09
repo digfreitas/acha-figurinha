@@ -201,31 +201,35 @@ class PackManager(private val context: Context) {
         return Outcome.Ok(pack)
     }
 
-    /** Pacote montado pelo usuário. */
-    fun createCustom(name: String, chosen: List<Sticker>): Outcome {
+    /** Pacote montado pelo usuário: cria um novo ([existingId] nulo) ou atualiza um existente. */
+    fun saveCustom(existingId: String?, name: String, chosen: List<Sticker>): Outcome {
         val all = PackStore.load(context).toMutableList()
-        if (all.size >= WaPacks.MAX_PACKS) {
+        val old = existingId?.let { id -> all.firstOrNull { it.id == id } }
+        if (existingId != null && old == null) return Outcome.Fail("Esse pacote não existe mais.")
+        if (old == null && all.size >= WaPacks.MAX_PACKS) {
             return Outcome.Fail("O WhatsApp aceita no máximo 10 pacotes por app. Apague um antes de criar outro.")
         }
         val prepared = chosen.take(WaPacks.MAX_STICKERS).mapNotNull { s -> prepare(s)?.let { s to it } }
         if (prepared.isEmpty()) return Outcome.Fail("Não consegui preparar as figurinhas.")
-        val animated = prepared.count { it.second.animated } * 2 > prepared.size
+        // Um pacote que já existe não muda de tipo (paradas ou animadas).
+        val animated = old?.animated ?: (prepared.count { it.second.animated } * 2 > prepared.size)
         val keep = prepared.filter { it.second.animated == animated }
         if (keep.size < WaPacks.MIN_STICKERS) {
             return Outcome.Fail("O pacote precisa de pelo menos 3 figurinhas do mesmo tipo (paradas ou animadas).")
         }
-        val id = "p" + System.currentTimeMillis()
+        val id = old?.id ?: ("p" + System.currentTimeMillis())
         val stickers = keep.map { (s, p) -> PackSticker(s.id, p.file, WaPacks.emojiFor(s.category)) }
         val pack = Pack(
             id = id,
-            name = name.trim().take(128).ifEmpty { "Meu pacote" },
+            name = name.trim().take(128).ifEmpty { old?.name ?: "Meu pacote" },
             animated = animated,
             stickers = stickers,
             tray = makeTray(id, stickers.first().file),
-            version = 1,
-            createdAt = System.currentTimeMillis(),
+            version = (old?.version ?: 0) + 1, // nova versão: o WhatsApp recarrega o pacote
+            createdAt = old?.createdAt ?: System.currentTimeMillis(),
         )
-        all.add(pack)
+        val idx = all.indexOfFirst { it.id == id }
+        if (idx >= 0) all[idx] = pack else all.add(pack)
         PackStore.save(context, all)
         return Outcome.Ok(pack, dropped = chosen.size - keep.size)
     }
