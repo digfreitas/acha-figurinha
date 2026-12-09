@@ -202,7 +202,7 @@ private fun PackCard(p: Pack, vm: AppViewModel, onDelete: () -> Unit) {
 @Composable
 private fun PackBuilder(vm: AppViewModel) {
     val all by vm.stickers.collectAsStateWithLifecycle()
-    val visible = remember(all) { all.filter { !it.hidden } }
+    val visible = remember(all) { all.filter { it.shown } }
     val counts = remember(visible) { visible.filter { it.processed }.groupingBy { it.category }.eachCount() }
     val chips = remember(counts) {
         listOf(CHIP_ALL, CHIP_FAV) + counts.entries.sortedByDescending { it.value }.map { it.key }

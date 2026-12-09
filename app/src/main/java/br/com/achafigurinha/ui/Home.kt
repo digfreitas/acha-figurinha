@@ -72,7 +72,7 @@ fun HomeScreen(vm: AppViewModel, onShowProgress: () -> Unit) {
     val focus = LocalFocusManager.current
     var openId by rememberSaveable { mutableStateOf<String?>(null) }
 
-    val visible = remember(all) { all.filter { !it.hidden } }
+    val visible = remember(all) { all.filter { it.shown } }
     val done = remember(all) { all.count { it.processed } }
     val counts = remember(visible) {
         visible.filter { it.processed }.groupingBy { it.category }.eachCount()

@@ -81,6 +81,7 @@ class StickerStore private constructor(context: Context) {
         put("hashed", s.hashed)
         put("userEdited", s.userEdited)
         put("cloud", s.cloud)
+        put("dup", s.dup)
     }
 
     private fun fromJson(o: JSONObject): Sticker {
@@ -102,6 +103,7 @@ class StickerStore private constructor(context: Context) {
             hashed = o.optBoolean("hashed"),
             userEdited = o.optBoolean("userEdited"),
             cloud = o.optBoolean("cloud"),
+            dup = o.optBoolean("dup"),
         )
     }
 }

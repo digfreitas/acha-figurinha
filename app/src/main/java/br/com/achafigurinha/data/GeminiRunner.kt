@@ -57,7 +57,7 @@ class GeminiRunner(private val context: Context) {
                 if (deadline != null && System.currentTimeMillis() > deadline) return Outcome.TIME_UP
                 val themes = Themes.all(context)
                 val batch = store.stickers.value
-                    .filter { it.processed && !it.cloud && !it.hidden && !it.userEdited }
+                    .filter { it.processed && !it.cloud && it.shown && !it.userEdited }
                     .sortedBy { cloudPriority(it.category) }
                     .take(6)
                 if (batch.isEmpty()) {
@@ -78,10 +78,23 @@ class GeminiRunner(private val context: Context) {
                         GeminiStatus.text.value = "Analisando com o Gemini…"
                         val byId = HashMap<String, Gemini.Item?>()
                         valid.forEachIndexed { i, (s, _) -> byId[s.id] = r.items.getOrNull(i) }
+                        // As cópias repetidas recebem o mesmo resultado, sem gastar cota.
+                        val byKey = HashMap<String, Gemini.Item?>()
+                        valid.forEach { (s, _) -> s.dupKey?.let { k -> byKey[k] = byId[s.id] } }
                         store.update { list ->
                             list.map { s ->
+                                val k = s.dupKey
                                 when {
                                     s.id in unreadable -> s.copy(cloud = true)
+                                    s.dup && !s.userEdited && k != null && byKey.containsKey(k) -> {
+                                        val item = byKey[k]
+                                        if (item == null) s.copy(cloud = true)
+                                        else s.copy(
+                                            cloud = true,
+                                            category = item.category.ifEmpty { s.category },
+                                            tags = (item.tags + s.tags).distinct().take(18),
+                                        )
+                                    }
                                     !byId.containsKey(s.id) || s.userEdited -> s
                                     else -> {
                                         val item = byId[s.id]

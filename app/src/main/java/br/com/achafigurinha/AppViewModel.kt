@@ -241,6 +241,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (hashes.size >= 100) flushHashes(hashes)
             }
             flushHashes(hashes)
+            markDuplicates()
             store.save()
 
             // 3) Primeira vez com tudo classificado: cria os grupos automáticos.
@@ -340,7 +341,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             preparing = true
             val fillers = store.stickers.value
-                .filter { !it.hidden && it.id != s.id }
+                .filter { it.shown && it.id != s.id }
                 .sortedWith(compareByDescending<Sticker> { it.lastUsed }.thenByDescending { it.useCount }.thenByDescending { it.modified })
             val outcome = withContext(Dispatchers.IO) { packs.pushToQuick(s, fillers) }
             if (outcome is PackManager.Outcome.Fail) {
@@ -562,9 +563,34 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun find(id: String) = store.stickers.value.firstOrNull { it.id == id }
 
+    /** Muda a figurinha e as cópias repetidas dela (que ficam escondidas). */
     private fun edit(id: String, change: (Sticker) -> Sticker) {
-        store.updateOne(id, change)
+        val key = find(id)?.dupKey
+        store.update { list -> list.map { if (it.id == id || (key != null && it.dup && it.dupKey == key)) change(it) else it } }
         viewModelScope.launch { store.save() }
+    }
+
+    /**
+     * Marca as repetidas: mesma imagem (impressão digital idêntica) e mesmo texto.
+     * Fica visível a mais usada / favorita / corrigida; as outras são escondidas.
+     */
+    private fun markDuplicates(): Int {
+        var count = 0
+        store.update { list ->
+            val best = compareByDescending<Sticker> { it.hidden.not() }
+                .thenByDescending { it.userEdited }
+                .thenByDescending { it.favorite }
+                .thenByDescending { it.useCount }
+                .thenByDescending { it.lastUsed }
+                .thenByDescending { it.modified }
+            val dups = HashSet<String>()
+            list.filter { it.dupKey != null }.groupBy { it.dupKey!! }.values.forEach { g ->
+                if (g.size > 1) g.sortedWith(best).drop(1).forEach { dups.add(it.id) }
+            }
+            count = dups.size
+            list.map { val d = it.id in dups; if (it.dup != d) it.copy(dup = d) else it }
+        }
+        return count
     }
 
     /** Parecidas pela imagem (impressão digital) ou pelo mesmo texto escrito. */
@@ -572,7 +598,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val text = fold(s.text).trim()
         val useText = text.count { it.isLetter() } >= 4
         return store.stickers.value.filter { o ->
-            o.id != s.id && !o.hidden && (
+            o.id != s.id && o.shown && (
                 (s.hashed && o.hashed && Classifier.distance(s.hash, o.hash) <= SIMILAR_MAX_DISTANCE) ||
                     (useText && fold(o.text).trim() == text)
                 )
@@ -781,7 +807,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val oldAuto = Themes.auto(ctx).toSet()
             val generic = setOf(Categories.OTHER, Categories.PEOPLE, Categories.PHRASES) + oldAuto
             val all = store.stickers.value
-            val pool = all.filter { it.processed && !it.hidden && !it.userEdited && it.category in generic }
+            val pool = all.filter { it.processed && it.shown && !it.userEdited && it.category in generic }
             if (pool.size < 20) return 0
             val taken = (Themes.all(ctx).toSet() - oldAuto).map { fold(it) }.toSet()
 
@@ -842,12 +868,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val sizes = assign.values.groupingBy { it }.eachCount()
             val finalNames = sizes.filter { it.value >= 8 }.keys
             val newAuto = finalNames.toList().sortedByDescending { sizes[it] }
+            val keyGroup = HashMap<String, String>()
+            pool.forEach { s -> val k = s.dupKey; val g = assign[s.id]; if (k != null && g != null) keyGroup[k] = g }
 
             store.update { list ->
                 list.map { s ->
                     when {
                         s.userEdited || s.hidden -> s
                         assign[s.id]?.let { it in finalNames } == true -> s.copy(category = assign[s.id]!!)
+                        // Repetida acompanha o grupo da que aparece.
+                        s.dup && s.dupKey != null && keyGroup[s.dupKey]?.let { it in finalNames } == true ->
+                            s.copy(category = keyGroup[s.dupKey]!!)
                         // Estava num grupo automático antigo que não existe mais: volta para Outras.
                         s.category in oldAuto && s.category !in finalNames -> s.copy(category = Categories.OTHER)
                         else -> s

@@ -27,7 +27,15 @@ data class Sticker(
     val userEdited: Boolean = false,
     /** Já passou pelo Gemini. */
     val cloud: Boolean = false,
+    /** Cópia repetida de outra figurinha (mesma imagem e mesmo texto): fica escondida. */
+    val dup: Boolean = false,
 ) {
+    /** Aparece nas listas? (não oculta e não repetida) */
+    val shown: Boolean get() = !hidden && !dup
+
+    /** Chave que identifica figurinhas iguais; nula se ainda não dá para saber. */
+    val dupKey: String? get() = if (hashed && hash != 0L) "$hash|${fold(text).trim()}" else null
+
     /** Tudo o que a busca olha, já sem acento. */
     val searchBlob: String by lazy { fold("$text ${tags.joinToString(" ")} $category") }
 }

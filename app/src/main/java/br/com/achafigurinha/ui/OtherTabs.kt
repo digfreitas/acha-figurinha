@@ -63,7 +63,12 @@ fun SettingsScreen(vm: AppViewModel, onPick: () -> Unit) {
             OutlinedButton(onClick = { vm.rescan() }) { Text("Procurar figurinhas novas") }
             OutlinedButton(onClick = onPick) { Text("Trocar pasta") }
         }
-        Card("Ocultas", if (hidden == 1) "1 figurinha oculta" else "${hidden.br()} figurinhas ocultas") {
+        val dups = all.count { it.dup && !it.hidden }
+        Card(
+            "Ocultas e repetidas",
+            (if (hidden == 1) "1 figurinha oculta por você" else "${hidden.br()} figurinhas ocultas por você") +
+                ". ${dups.br()} repetidas escondidas automaticamente (aparece só uma de cada).",
+        ) {
             OutlinedButton(onClick = { vm.unhideAll() }, enabled = hidden > 0) { Text("Mostrar todas de novo") }
         }
         Card("Classificação", "A IA roda no seu celular, sem internet. Refazer apaga temas e tags, inclusive as suas correções.") {
@@ -94,8 +99,8 @@ fun SettingsScreen(vm: AppViewModel, onPick: () -> Unit) {
 private fun GeminiCard(vm: AppViewModel, all: List<Sticker>) {
     var key by remember { mutableStateOf(vm.geminiKey) }
     var model by remember { mutableStateOf(vm.geminiModel) }
-    val eligible = all.count { it.processed && !it.hidden && !it.userEdited }
-    val done = all.count { it.cloud && !it.hidden && !it.userEdited }
+    val eligible = all.count { it.processed && it.shown && !it.userEdited }
+    val done = all.count { it.cloud && it.shown && !it.userEdited }
 
     Card(
         "IA do Google (opcional)",
@@ -171,7 +176,7 @@ private fun SwitchRow(title: String, body: String, checked: Boolean, onChange: (
 /** Temas criados por você e pelos grupos automáticos: renomear, apagar, criar, reagrupar. */
 @Composable
 private fun ThemesCard(vm: AppViewModel, all: List<Sticker>) {
-    val counts = remember(all) { all.filter { !it.hidden }.groupingBy { it.category }.eachCount() }
+    val counts = remember(all) { all.filter { it.shown }.groupingBy { it.category }.eachCount() }
     val extra = vm.themes.filter { !Themes.isFixed(it) }
     var renaming by remember { mutableStateOf<String?>(null) }
     var deleting by remember { mutableStateOf<String?>(null) }
