@@ -18,6 +18,11 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.AchaFigurinha">
 
+        <!-- Pede ao Google Play Services os modelos de ler texto (ocr) e de reconhecer imagem (ica) -->
+        <meta-data
+            android:name="com.google.mlkit.vision.DEPENDENCIES"
+            android:value="ocr,ica" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -25,6 +30,22 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- "Achar figurinha" no menu de copiar e colar ao selecionar um texto -->
+        <activity
+            android:name=".FindActivity"
+            android:exported="true"
+            android:label="@string/find_sticker"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.AchaFigurinha.Find"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
 

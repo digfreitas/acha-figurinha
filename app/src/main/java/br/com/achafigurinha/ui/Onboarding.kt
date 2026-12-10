@@ -97,14 +97,15 @@ private fun Welcome(onNext: () -> Unit) {
                 modifier = Modifier.padding(top = 20.dp),
             )
             Text(
-                "O app lê as figurinhas que você já tem no WhatsApp e separa tudo por tema, sozinho e sem internet.",
+                "O app lê as figurinhas que você já tem no WhatsApp e separa tudo por tema, sozinho e dentro do seu celular.",
                 fontSize = 16.sp, lineHeight = 24.sp, color = C.Muted,
                 modifier = Modifier.padding(top = 12.dp),
             )
             Column(Modifier.padding(top = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Step(1, "Libere a pasta de figurinhas uma vez")
                 Step(2, "A IA separa por tema e cria as tags")
-                Step(3, "Busque, toque e envie")
+                Step(3, "Busque e mande como figurinha no WhatsApp")
+                Step(4, "Monte seus pacotes e use no WhatsApp")
             }
         }
         Button(

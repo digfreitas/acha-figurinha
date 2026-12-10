@@ -7,6 +7,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import br.com.achafigurinha.data.Themes
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -71,7 +72,7 @@ fun SettingsScreen(vm: AppViewModel, onPick: () -> Unit) {
         ) {
             OutlinedButton(onClick = { vm.unhideAll() }, enabled = hidden > 0) { Text("Mostrar todas de novo") }
         }
-        Card("Classificação", "A IA roda no seu celular, sem internet. Refazer apaga temas e tags, inclusive as suas correções.") {
+        Card("Classificação", "A IA roda no seu celular, sem mandar suas figurinhas para a internet. Refazer apaga temas e tags, inclusive as suas correções.") {
             OutlinedButton(onClick = { confirmRedo = true }) { Text("Refazer a classificação") }
         }
         ThemesCard(vm, all)
@@ -169,7 +170,18 @@ private fun SwitchRow(title: String, body: String, checked: Boolean, onChange: (
             Text(title, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = C.Ink)
             Text(body, fontSize = 12.sp, lineHeight = 17.sp, color = C.Muted)
         }
-        Switch(checked = checked, onCheckedChange = onChange)
+        Switch(
+            checked = checked,
+            onCheckedChange = onChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = C.Accent,
+                checkedBorderColor = C.Accent,
+                uncheckedThumbColor = C.Muted,
+                uncheckedTrackColor = C.Ground,
+                uncheckedBorderColor = C.Muted,
+            ),
+        )
     }
 }
 

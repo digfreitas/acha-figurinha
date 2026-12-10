@@ -127,7 +127,7 @@ class GeminiRunner(private val context: Context) {
                     is Gemini.Result.Error -> {
                         errors++
                         if (errors > 5) {
-                            GeminiStatus.text.value = r.message
+                            GeminiStatus.text.value = r.message + " Tente de novo mais tarde."
                             return Outcome.ERROR
                         }
                         GeminiStatus.text.value = "Tentando de novo ($errors/5): ${r.message}"

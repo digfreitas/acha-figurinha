@@ -12,8 +12,8 @@ android {
         applicationId = "br.com.achafigurinha"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "0.8"
+        versionCode = 9
+        versionName = "0.9"
     }
 
     // Chave fixa de teste: permite instalar versões novas por cima, sem desinstalar.
@@ -66,7 +66,8 @@ dependencies {
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("io.coil-kt:coil-gif:2.7.0")
 
-    // IA local (modelos embutidos no app, funcionam sem internet)
-    implementation("com.google.mlkit:text-recognition:16.0.1")
-    implementation("com.google.mlkit:image-labeling:17.0.9")
+    // IA local pelo Google Play Services: os modelos não vêm dentro do app (APK bem menor).
+    // O Android baixa uma vez e depois funciona sem internet.
+    implementation("com.google.android.gms:play-services-mlkit-text-recognition:19.0.1")
+    implementation("com.google.android.gms:play-services-mlkit-image-labeling:16.0.8")
 }

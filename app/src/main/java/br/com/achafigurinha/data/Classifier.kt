@@ -9,6 +9,7 @@ import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
 import com.google.android.gms.tasks.Tasks
+import com.google.mlkit.common.MlKitException
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.label.ImageLabeling
 import com.google.mlkit.vision.label.defaults.ImageLabelerOptions
@@ -19,7 +20,7 @@ import java.io.ByteArrayOutputStream
 data class Analysis(val classification: Classification, val hash: Long)
 
 /**
- * IA que roda no próprio celular (ML Kit, sem internet):
+ * IA que roda no próprio celular (ML Kit pelo Google Play Services; o modelo é baixado uma vez):
  * 1) lê o texto escrito na figurinha ("BOM DIA", "KKKK")
  * 2) reconhece o que aparece na imagem (gato, bolo, sorriso...)
  * 3) calcula uma "impressão digital" da imagem para achar parecidas
@@ -44,13 +45,64 @@ class Classifier(private val context: Context) {
             return Analysis(it, fingerprint)
         }
         val image = InputImage.fromBitmap(bitmap, 0)
-        val text = runCatching { Tasks.await(ocr.process(image)).text }.getOrDefault("")
-        val labels = runCatching { Tasks.await(labeler.process(image)).map { it.text } }
-            .getOrDefault(emptyList())
-        bitmap.recycle()
+        val (text, labels) = try {
+            read(image)
+        } finally {
+            bitmap.recycle()
+        }
         val result = Rules.classify(text, labels)
         known[fingerprint] = result
         return Analysis(result, fingerprint)
+    }
+
+    private fun read(image: InputImage): Pair<String, List<String>> {
+        val text = try {
+            Tasks.await(ocr.process(image)).text
+        } catch (e: Exception) {
+            if (isNotReady(e)) throw ModelsNotReady()
+            ""
+        }
+        val labels = try {
+            Tasks.await(labeler.process(image)).map { it.text }
+        } catch (e: Exception) {
+            if (isNotReady(e)) throw ModelsNotReady()
+            emptyList()
+        }
+        return text to labels
+    }
+
+    /** A IA ainda não chegou do Google Play Services (primeira vez, baixando). */
+    class ModelsNotReady : Exception("Modelos da IA ainda sendo baixados")
+
+    /**
+     * Testa os dois modelos numa imagem em branco. Na primeira vez, isso também pede o download
+     * ao Google Play Services. Devolve false enquanto não chegaram.
+     */
+    fun ready(): Boolean {
+        val probe = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
+        val image = InputImage.fromBitmap(probe, 0)
+        return try {
+            for (task in listOf({ ocr.process(image) }, { labeler.process(image) })) {
+                try {
+                    Tasks.await(task())
+                } catch (e: Exception) {
+                    if (isNotReady(e)) return false
+                }
+            }
+            true
+        } finally {
+            probe.recycle()
+        }
+    }
+
+    private fun isNotReady(e: Throwable): Boolean {
+        var c: Throwable? = e
+        while (c != null) {
+            if (c is MlKitException && c.errorCode == MlKitException.UNAVAILABLE) return true
+            if (c.message?.contains("to be downloaded", ignoreCase = true) == true) return true
+            c = c.cause
+        }
+        return false
     }
 
     fun close() {

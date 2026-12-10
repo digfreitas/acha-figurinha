@@ -193,10 +193,17 @@ fun StickerSheet(s: Sticker, vm: AppViewModel, onDismiss: () -> Unit) {
                     shape = RoundedCornerShape(16.dp),
                 ) { Text("Ocultar", fontWeight = FontWeight.Bold, color = C.Ink) }
             }
-            TextButton(
-                onClick = { vm.sendAsPhoto(context, s) },
-                modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 4.dp),
-            ) { Text("Enviar como foto", fontWeight = FontWeight.Bold) }
+            Row(
+                Modifier.align(Alignment.CenterHorizontally).padding(top = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(onClick = { vm.sendAsPhoto(context, s, asSticker = true) }) {
+                    Text("Enviar direto (teste)", fontWeight = FontWeight.Bold)
+                }
+                TextButton(onClick = { vm.sendAsPhoto(context, s) }) {
+                    Text("Enviar como foto", fontWeight = FontWeight.Bold)
+                }
+            }
         }
     }
 

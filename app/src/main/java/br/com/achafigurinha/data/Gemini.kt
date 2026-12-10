@@ -32,6 +32,15 @@ object Gemini {
         Responda só com um array JSON de $n objetos no formato {"tema": "...", "tags": ["..."]}.
     """.trimIndent()
 
+    /** Erro do Google explicado em português (a mensagem original vem em inglês). */
+    private fun friendly(code: Int): String = when (code) {
+        400 -> "O Gemini não aceitou o pedido (erro 400). Confira o nome do modelo em Ajustes."
+        500 -> "O Gemini teve um problema interno (erro 500)."
+        502, 504 -> "O Gemini demorou demais para responder (erro $code)."
+        503 -> "O Gemini está sobrecarregado agora (erro 503)."
+        else -> "O Gemini respondeu com erro $code."
+    }
+
     /** Chamada de rede: rodar fora da thread principal. */
     fun classify(key: String, model: String, images: List<ByteArray>, themes: List<String>): Result {
         val parts = JSONArray().put(JSONObject().put("text", prompt(images.size, themes)))
@@ -70,11 +79,11 @@ object Gemini {
                 code == 429 -> Result.RateLimited
                 code == 401 || code == 403 || (code == 400 && text.contains("API_KEY")) -> Result.BadKey
                 code == 404 -> Result.Error("Modelo \"${model.trim()}\" não encontrado. Confira o nome do modelo.")
-                code !in 200..299 -> Result.Error("O Gemini respondeu com erro $code: ${googleMessage(text)}")
+                code !in 200..299 -> Result.Error(friendly(code))
                 else -> {
                     val items = parse(text, images.size, themes)
                     if (items.all { it == null }) {
-                        Result.Error("O Gemini respondeu num formato inesperado: ${text.take(160)}")
+                        Result.Error("O Gemini respondeu num formato que o app não entendeu.")
                     } else {
                         Result.Ok(items)
                     }
@@ -85,7 +94,7 @@ object Gemini {
         } catch (e: java.net.UnknownHostException) {
             Result.Error("Sem internet no momento.")
         } catch (e: Exception) {
-            Result.Error("Erro ao falar com o Gemini: ${e.javaClass.simpleName} ${e.message?.take(120) ?: ""}")
+            Result.Error("Não consegui falar com o Gemini. Confira a internet.")
         } finally {
             conn.disconnect()
         }
@@ -136,9 +145,6 @@ object Gemini {
             conn.disconnect()
         }
     }
-
-    private fun googleMessage(body: String): String =
-        runCatching { JSONObject(body).getJSONObject("error").getString("message") }.getOrDefault(body).take(160)
 
     private fun parse(response: String, n: Int, themes: List<String>): List<Item?> {
         val partsArr = JSONObject(response)

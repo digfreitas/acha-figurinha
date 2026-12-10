@@ -19,11 +19,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -32,15 +30,13 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,6 +53,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -71,14 +68,12 @@ fun HomeScreen(vm: AppViewModel, onShowProgress: () -> Unit) {
     val context = LocalContext.current
     val focus = LocalFocusManager.current
     var openId by rememberSaveable { mutableStateOf<String?>(null) }
+    var showThemes by rememberSaveable { mutableStateOf(false) }
 
     val visible = remember(all) { all.filter { it.shown } }
     val done = remember(all) { all.count { it.processed } }
     val counts = remember(visible) {
         visible.filter { it.processed }.groupingBy { it.category }.eachCount()
-    }
-    val chips = remember(counts) {
-        listOf(CHIP_ALL, CHIP_FAV) + counts.entries.sortedByDescending { it.value }.map { it.key }
     }
     val results = remember(visible, vm.query, vm.chip) { vm.filter(visible) }
 
@@ -98,7 +93,17 @@ fun HomeScreen(vm: AppViewModel, onShowProgress: () -> Unit) {
         }
     }
 
-    Column(Modifier.fillMaxSize().background(C.Ground).padding(horizontal = 20.dp)) {
+    if (showThemes) {
+        AllThemesScreen(
+            vm, visible,
+            onPick = { name ->
+                vm.chip = name
+                vm.query = ""
+                showThemes = false
+            },
+            onClose = { showThemes = false },
+        )
+    } else Column(Modifier.fillMaxSize().background(C.Ground).padding(horizontal = 20.dp)) {
         Row(Modifier.padding(top = 14.dp), verticalAlignment = Alignment.Bottom) {
             Text("Acha Figurinha", fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, color = C.Ink)
             Spacer(Modifier.weight(1f))
@@ -148,50 +153,53 @@ fun HomeScreen(vm: AppViewModel, onShowProgress: () -> Unit) {
             ) {
                 LinearProgressIndicator(
                     progress = { done.toFloat() / all.size },
-                    modifier = Modifier.width(64.dp).height(6.dp).clip(RoundedCornerShape(3.dp)),
+                    modifier = Modifier.width(44.dp).height(6.dp).clip(RoundedCornerShape(3.dp)),
                     trackColor = Color.White,
                 )
                 Spacer(Modifier.width(10.dp))
-                val rate = vm.ratePerMinute
                 Text(
-                    "Organizando ${done.br()} de ${all.size.br()}" + if (rate > 0) " · ${rate.br()}/min" else "…",
-                    fontSize = 13.sp,
+                    if (vm.preparingAi) "Preparando a IA (só na 1ª vez)…"
+                    else "Organizando ${done.br()} de ${all.size.br()}",
+                    fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     fontWeight = FontWeight.SemiBold, color = C.AccentDark, modifier = Modifier.weight(1f))
-                Text("Ver", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = C.Accent,
+                Text("Ver ›", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = C.Accent, maxLines = 1,
                     modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { onShowProgress() }.padding(8.dp))
             }
         }
 
-        LazyRow(
-            modifier = Modifier.padding(top = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            items(chips, key = { it }) { c ->
-                val n = counts[c]
-                FilterChip(
-                    selected = vm.chip == c,
-                    onClick = { vm.chip = c },
-                    label = { Text(if (n != null) "$c · $n" else c, fontWeight = FontWeight.Bold) },
-                    shape = RoundedCornerShape(20.dp),
-                    colors = FilterChipDefaults.filterChipColors(
-                        containerColor = Color.White,
-                        labelColor = C.Ink,
-                        selectedContainerColor = C.Ink,
-                        selectedLabelColor = Color.White,
-                    ),
-                )
+        // Proposta D: sem fileira de temas. "Usadas agora" (ou o tema escolhido) e o atalho para todos os temas.
+        val title = when {
+            vm.chip == CHIP_FAV -> "Favoritas"
+            vm.chip != CHIP_ALL -> vm.chip
+            vm.query.isNotBlank() -> "Resultados"
+            else -> "Usadas agora"
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                Text(title, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = C.Ink,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                if (vm.chip != CHIP_ALL) {
+                    IconButton(onClick = { vm.chip = CHIP_ALL }, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Filled.Close, contentDescription = "Voltar para Usadas agora", modifier = Modifier.size(18.dp))
+                    }
+                }
             }
+            Text(
+                "Ver todos os temas (${counts.size.br()}) ›",
+                fontSize = 14.sp, fontWeight = FontWeight.Bold, color = C.Accent, maxLines = 1,
+                modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { showThemes = true }
+                    .padding(horizontal = 6.dp, vertical = 8.dp),
+            )
         }
 
-        Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("${results.size.br()} figurinhas", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = C.Ink)
-                Text(
-                    if (vm.editMode) "Toque numa figurinha para editar" else "Toque para mandar como figurinha",
-                    fontSize = 13.sp, color = C.Muted,
-                )
-            }
-            OutlinedButton(onClick = { vm.editMode = !vm.editMode }, shape = RoundedCornerShape(14.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "${results.size.br()} figurinhas · " +
+                    if (vm.editMode) "toque numa para editar" else "toque para mandar",
+                fontSize = 13.sp, color = C.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = { vm.editMode = !vm.editMode }) {
                 Icon(if (vm.editMode) Icons.Filled.Check else Icons.Filled.Edit, null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(if (vm.editMode) "Pronto" else "Editar tags", fontWeight = FontWeight.Bold)
@@ -216,7 +224,7 @@ fun HomeScreen(vm: AppViewModel, onShowProgress: () -> Unit) {
             LazyVerticalGrid(
                 columns = GridCells.Fixed(4),
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp),
+                contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {

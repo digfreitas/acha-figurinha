@@ -90,7 +90,9 @@ fun ImportingScreen(vm: AppViewModel, onContinue: () -> Unit, onPick: () -> Unit
                     )
                     val rate = vm.ratePerMinute
                     Text(
-                        if (rate > 0 && done < total) {
+                        if (vm.preparingAi) {
+                            "Preparando a IA: o Google está baixando o modelo (só na primeira vez, precisa de internet)"
+                        } else if (rate > 0 && done < total) {
                             val left = ((total - done) + rate - 1) / rate
                             "Cerca de ${rate.br()} por minuto · faltam uns ${left.br()} min"
                         } else {

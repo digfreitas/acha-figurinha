@@ -25,9 +25,13 @@ object Share {
         null
     }
 
-    fun launch(context: Context, uri: Uri) {
+    /** Tipo que o WhatsApp reconhece como figurinha (o comum, image/webp, chega como foto). */
+    const val STICKER_MIME = "image/webp.wasticker"
+
+    /** [asSticker] = teste: manda com o tipo de figurinha, para chegar direto como figurinha. */
+    fun launch(context: Context, uri: Uri, asSticker: Boolean = false) {
         val base = Intent(Intent.ACTION_SEND).apply {
-            type = "image/webp"
+            type = if (asSticker) STICKER_MIME else "image/webp"
             putExtra(Intent.EXTRA_STREAM, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
@@ -39,6 +43,6 @@ object Share {
                 // tenta o próximo
             }
         }
-        context.startActivity(Intent.createChooser(base, "Enviar figurinha"))
+        context.startActivity(Intent.createChooser(base, "Enviar figurinha").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 }

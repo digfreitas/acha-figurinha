@@ -103,6 +103,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var editingPack by mutableStateOf<Pack?>(null)
         private set
 
+    /** Primeira vez: esperando o Google Play Services baixar a IA. */
+    var preparingAi by mutableStateOf(false)
+        private set
+
     /** Velocidade atual da classificação (figurinhas por minuto), 0 quando parada. */
     var ratePerMinute by mutableStateOf(0)
         private set
@@ -194,6 +198,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val pending = store.stickers.value.filter { !it.processed }
                 .sortedByDescending { it.modified }
                 .map { it.id to it.uri }
+            if (pending.isNotEmpty() && !waitForModels()) return@launch
             if (pending.isNotEmpty()) {
                 val queue = Channel<Pair<String, String>>(Channel.UNLIMITED)
                 pending.forEach { queue.trySend(it) }
@@ -213,8 +218,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val jobs = pool.map { clf ->
                     launch {
                         for ((id, uri) in queue) {
-                            val a = runCatching { clf.analyze(Uri.parse(uri), known) }.getOrNull()
-                            if (a == null) failed[id] = true else results[id] = a
+                            try {
+                                results[id] = clf.analyze(Uri.parse(uri), known)
+                            } catch (e: Classifier.ModelsNotReady) {
+                                // A IA sumiu no meio (raro): fica para a próxima vez que o app abrir.
+                            } catch (e: Throwable) {
+                                failed[id] = true
+                            }
                         }
                     }
                 }
@@ -250,9 +260,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             ) {
                 prefs.edit().putBoolean("auto_grouped", true).apply()
                 val n = groupNow()
-                if (n > 0) message = "Criei $n grupos novos a partir das suas figurinhas. Veja nos filtros da busca e em Ajustes › Temas."
+                if (n > 0) message = "Criei $n grupos novos a partir das suas figurinhas. Veja em \"Ver todos os temas\", na busca."
             }
         }
+    }
+
+    /**
+     * Na primeira vez, o Google Play Services baixa os modelos da IA (precisa de internet).
+     * Espera até chegarem, mostrando "Preparando a IA" na faixa. Devolve false se desistiu.
+     */
+    private suspend fun waitForModels(): Boolean {
+        if (runCatching { classifier.ready() }.getOrDefault(true)) return true
+        preparingAi = true
+        try {
+            repeat(240) { // até ~20 minutos
+                delay(5_000)
+                if (runCatching { classifier.ready() }.getOrDefault(true)) return true
+            }
+        } finally {
+            preparingAi = false
+        }
+        message = "Não consegui baixar a IA do Google. Confira a internet e abra o app de novo."
+        return false
     }
 
     /** Aplica na lista o que os núcleos já terminaram. Devolve quantas entraram. */
@@ -541,8 +570,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Jeito antigo: manda o arquivo pelo "compartilhar" (chega como foto). */
-    fun sendAsPhoto(context: Context, s: Sticker) {
+    /**
+     * Manda o arquivo pelo "compartilhar". Comum: chega como foto.
+     * [asSticker] (teste da 0.9): usa o tipo image/webp.wasticker, que pode chegar direto como figurinha.
+     */
+    fun sendAsPhoto(context: Context, s: Sticker, asSticker: Boolean = false) {
         viewModelScope.launch {
             val uri = withContext(Dispatchers.IO) { Share.prepare(context, Uri.parse(s.uri)) }
             if (uri == null) {
@@ -550,7 +582,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             try {
-                Share.launch(context, uri)
+                Share.launch(context, uri, asSticker)
             } catch (e: Exception) {
                 message = "Não encontrei o WhatsApp neste celular."
                 return@launch

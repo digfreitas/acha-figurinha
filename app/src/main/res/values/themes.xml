@@ -2,4 +2,12 @@
     <style name="Theme.AchaFigurinha" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/ground</item>
     </style>
+
+    <!-- Janela "Achar figurinha", por cima da conversa -->
+    <style name="Theme.AchaFigurinha.Find" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:backgroundDimEnabled">false</item>
+    </style>
 </resources>
