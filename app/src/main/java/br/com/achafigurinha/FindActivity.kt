@@ -1,7 +1,6 @@
 package br.com.achafigurinha
 
 import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -68,8 +67,8 @@ import kotlinx.coroutines.withContext
 /**
  * "Achar figurinha": aparece no menu de copiar e colar do Android quando você seleciona um texto
  * (em qualquer app, inclusive no WhatsApp). Abre uma janela por cima da conversa com as figurinhas
- * daquela palavra. Toque: a figurinha vai para a frente do pacote "Acha Figurinha" e você volta
- * para a conversa. Segurar: envio direto (teste do tipo image/webp.wasticker).
+ * daquela palavra. Toque (desde a 0.10): a figurinha é copiada como figurinha do WhatsApp, a palavra
+ * buscada sai do campo de mensagem e você só cola. Segurar: vai para a frente do pacote "Acha Figurinha".
  */
 class FindActivity : ComponentActivity() {
     private val store by lazy { StickerStore.get(applicationContext) }
@@ -77,7 +76,12 @@ class FindActivity : ComponentActivity() {
     private var busy by mutableStateOf(false)
 
     private val addPack = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        done("Pronta! Toque no ícone de figurinhas: ela está na frente do pacote \"Acha Figurinha\".")
+        done("Pronta na frente do pacote Acha Figurinha.")
+    }
+
+    /** O app de onde veio deixa trocar o texto selecionado? (no WhatsApp, o campo de mensagem deixa) */
+    private val canReplace by lazy {
+        !intent.getBooleanExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, false)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -91,8 +95,8 @@ class FindActivity : ComponentActivity() {
                     initial = selected,
                     busy = busy,
                     onClose = { finish() },
-                    onPick = { pick(it, selected) },
-                    onDirect = { direct(it, selected) },
+                    onPick = { copy(it, selected) },
+                    onDirect = { pick(it, selected) },
                 )
             }
         }
@@ -149,7 +153,7 @@ class FindActivity : ComponentActivity() {
                     ),
                 )
                 Text(
-                    "Toque: vai para a frente do pacote \"Acha Figurinha\" · segure: enviar direto (teste)",
+                    "Toque: copia para você colar · segure: põe no pacote Acha Figurinha",
                     fontSize = 12.sp, color = C.Muted, modifier = Modifier.padding(top = 6.dp),
                 )
                 Box(Modifier.fillMaxSize()) {
@@ -180,7 +184,7 @@ class FindActivity : ComponentActivity() {
                         ) {
                             CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 3.dp)
                             Spacer(Modifier.width(12.dp))
-                            Text("Preparando a figurinha…", fontWeight = FontWeight.SemiBold, color = C.Ink)
+                            Text("Preparando…", fontWeight = FontWeight.SemiBold, color = C.Ink)
                         }
                     }
                 }
@@ -234,27 +238,25 @@ class FindActivity : ComponentActivity() {
                 }
                 return@launch
             }
-            done("Pronta! Toque no ícone de figurinhas: ela está na frente do pacote \"Acha Figurinha\".")
+            done("Pronta na frente do pacote Acha Figurinha.")
         }
     }
 
-    private fun direct(s: Sticker, query: String) {
+    /** Copia a figurinha e tira a palavra buscada do campo de mensagem: aí é só colar. */
+    private fun copy(s: Sticker, query: String) {
         if (busy) return
         busy = true
         lifecycleScope.launch {
-            val uri: Uri? = withContext(Dispatchers.IO) { Share.prepare(this@FindActivity, Uri.parse(s.uri)) }
-            if (uri == null) {
+            val clip = withContext(Dispatchers.IO) { Share.clipFor(applicationContext, s) }
+            if (clip == null) {
                 busy = false
-                Toast.makeText(this@FindActivity, "Não consegui abrir essa figurinha.", Toast.LENGTH_LONG).show()
+                Toast.makeText(this@FindActivity, "Não consegui preparar essa figurinha.", Toast.LENGTH_LONG).show()
                 return@launch
             }
+            Share.toClipboard(applicationContext, clip)
             learn(s, query)
-            try {
-                Share.launch(this@FindActivity, uri, asSticker = true)
-            } catch (e: Exception) {
-                Toast.makeText(this@FindActivity, "Não encontrei o WhatsApp neste celular.", Toast.LENGTH_LONG).show()
-            }
-            finish()
+            if (canReplace) setResult(RESULT_OK, Intent().putExtra(Intent.EXTRA_PROCESS_TEXT, ""))
+            done("Copiada! Segure no campo e toque em Colar.")
         }
     }
 

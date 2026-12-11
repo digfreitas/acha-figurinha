@@ -197,8 +197,8 @@ fun StickerSheet(s: Sticker, vm: AppViewModel, onDismiss: () -> Unit) {
                 Modifier.align(Alignment.CenterHorizontally).padding(top = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(onClick = { vm.sendAsPhoto(context, s, asSticker = true) }) {
-                    Text("Enviar direto (teste)", fontWeight = FontWeight.Bold)
+                TextButton(onClick = { vm.copyToPaste(context, s) }) {
+                    Text("Copiar e colar", fontWeight = FontWeight.Bold)
                 }
                 TextButton(onClick = { vm.sendAsPhoto(context, s) }) {
                     Text("Enviar como foto", fontWeight = FontWeight.Bold)

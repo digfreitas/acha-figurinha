@@ -571,10 +571,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Manda o arquivo pelo "compartilhar". Comum: chega como foto.
-     * [asSticker] (teste da 0.9): usa o tipo image/webp.wasticker, que pode chegar direto como figurinha.
+     * Copia a figurinha (no formato de figurinha do WhatsApp) e abre o WhatsApp: na conversa,
+     * é só segurar no campo de mensagem e tocar em Colar. Evita o pacote rápido, que o WhatsApp
+     * às vezes só mostra depois de "Atualizar pacote".
      */
-    fun sendAsPhoto(context: Context, s: Sticker, asSticker: Boolean = false) {
+    fun copyToPaste(context: Context, s: Sticker) {
+        viewModelScope.launch {
+            val clip = withContext(Dispatchers.IO) { Share.clipFor(context, s) }
+            if (clip == null) {
+                message = "Não consegui preparar essa figurinha."
+                return@launch
+            }
+            Share.toClipboard(context, clip)
+            learnFromSend(s)
+            message = "Copiada! Na conversa, segure no campo de mensagem e toque em Colar."
+            packs.openWhatsAppIntent()?.let { runCatching { context.startActivity(it) } }
+        }
+    }
+
+    /** Manda o arquivo pelo "compartilhar": chega como foto. */
+    fun sendAsPhoto(context: Context, s: Sticker) {
         viewModelScope.launch {
             val uri = withContext(Dispatchers.IO) { Share.prepare(context, Uri.parse(s.uri)) }
             if (uri == null) {
@@ -582,7 +598,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             try {
-                Share.launch(context, uri, asSticker)
+                Share.launch(context, uri)
             } catch (e: Exception) {
                 message = "Não encontrei o WhatsApp neste celular."
                 return@launch
